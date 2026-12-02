@@ -75,13 +75,11 @@ public final class DictationController {
     /// finish() can check that nothing was said afterwards before trusting it.
     private var speculative: (sampleCount: Int, task: Task<String, Error>)?
     private var speechWatcher: Task<Void, Never>?
-    private var liveSession: (any LiveTranscriptionSession)?
     private var liveAudioBuffer: LiveAudioChunkBuffer?
-    private var liveAudioTask: Task<String?, Never>?
+    private var liveAudioTask: Task<CloudTranscript, Error>?
     /// Ownership moves here after recording stops so Esc can still close a
     /// stalled, potentially billable cloud stream while finalization is active.
-    private var finishingLiveSession: (any LiveTranscriptionSession)?
-    private var finishingLiveAudioTask: Task<String?, Never>?
+    private var finishingLiveAudioTask: Task<CloudTranscript, Error>?
     private var finishingLiveOwner: Int?
     private var recordingNotice: String?
     private var recordingEngine = "whisper"
@@ -94,7 +92,7 @@ public final class DictationController {
     public init() {
         recorder = MicRecorder()
         requestMicrophone = { await Permissions.requestMicrophone() }
-        makeLiveSession = { SonioxTranscriber(configuration: $0) }
+        makeLiveSession = { SonioxTranscriber(configuration: $0, startTimeout: .seconds(5)) }
         loadSonioxKey = { try await AsyncAPIKeyAccess.shared.load(.soniox) }
     }
 
@@ -242,27 +240,20 @@ public final class DictationController {
                 self.handleInterruption(error)
             }
             MediaPauser.shared.pauseIfPlaying()
-            var cloudStartupFailed = false
+            let captureStart = ContinuousClock.now
             do {
                 if recordingEngine == "soniox" {
                     let recording = try DictationRecoveryRecording()
                     recoveryRecording = recording
-                    let buffer = LiveAudioChunkBuffer(capacity: 64)
+                    let buffer = LiveAudioChunkBuffer(capacity: 120)
                     liveAudioBuffer = buffer
                     recorder.onSamples = { buffer.yield($0) }
                     try recorder.startToFile(url: recording.url)
-                    // Capture immediately; connecting must not discard the
-                    // first words spoken after the hotkey.
-                    do {
-                        try await prepareLiveCaptureIfNeeded(engine: recordingEngine, owner: owner, buffer: buffer)
-                        try Task.checkCancellation()
-                    } catch {
-                        guard startupGeneration == owner, !Task.isCancelled else { throw CancellationError() }
-                        // Keep capturing the already-started WAV. An unavailable
-                        // cloud connection must not discard the first words.
-                        cancelLiveCapture()
-                        cloudStartupFailed = true
-                        Log.warn("Live startup unavailable; keeping audio for local recovery")
+                    // Audio is disk-backed from the first callback. The cloud
+                    // task owns the connection, feed, and final transcript.
+                    liveAudioTask = Task { [weak self] in
+                        guard let self else { throw CancellationError() }
+                        return try await self.streamDictation(owner: owner, buffer: buffer)
                     }
                 } else {
                     try recorder.startInMemory()
@@ -277,6 +268,7 @@ public final class DictationController {
                 HUD.shared.flash("Could not start recording: \(error.localizedDescription)")
                 return
             }
+            Log.info("Dictation microphone ready in \(captureStart.duration(to: .now))")
             SoundPlayer.play(.start)
             state = .recording
             if recordingEngine != "soniox" { startSpeechWatcher() }
@@ -293,8 +285,7 @@ public final class DictationController {
             let heldDuration = gesture.heldDuration(at: Date())
             let holding = SettingsStore.shared.pushToTalk && gesture.isHeld
             HUD.shared.beginRecording(
-                status: recordingNotice ?? (cloudStartupFailed ? L("Cloud unavailable · Recording continues locally")
-                    : recordingEngine == "soniox" ? L("Live · Soniox") : L("Local transcription")),
+                status: recordingNotice ?? (recordingEngine == "soniox" ? L("Live · Soniox") : L("Local transcription")),
                 hint: holding
                     ? "\(L("Release to insert")) · \(hotkey) · \(L("Esc cancels"))"
                     : "\(L("Press to insert")) · \(hotkey) · \(L("Esc cancels"))",
@@ -320,68 +311,70 @@ public final class DictationController {
         HUD.shared.update(notice)
     }
 
-    private func prepareLiveCaptureIfNeeded(engine: String, owner: Int, buffer: LiveAudioChunkBuffer) async throws {
-        guard engine == "soniox" else { return }
-        guard let apiKey = try await loadSonioxKey() else {
-            throw LiveDictationConfigurationError.missingSonioxKey
-        }
-        try Task.checkCancellation()
+    private struct CloudTranscript: Sendable {
+        let text: String
+        let language: String?
+    }
 
-        let settings = SettingsStore.shared
-        let explicitHints = settings.language == "auto" ? settings.autoLanguages : [settings.language]
-        let languageHints = explicitHints.isEmpty
-            ? SonioxConfiguration.preferredLanguageHints(Locale.preferredLanguages) : explicitHints
-        let terms = Self.sonioxTerms(from: Vocabulary.shared.terms)
-        let configuration = SonioxConfiguration(
-            apiKey: apiKey,
-            region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
-            languageHints: languageHints,
-            terms: terms,
-            languageHintsStrict: !explicitHints.isEmpty
-        )
-        let session = makeLiveSession(configuration)
-        try await session.start { partial in
-            await MainActor.run {
-                guard self.startupGeneration == owner, self.state == .recording else { return }
-                HUD.shared.updatePartial(partial)
+    private func streamDictation(owner: Int, buffer: LiveAudioChunkBuffer) async throws -> CloudTranscript {
+        do {
+            guard let apiKey = try await loadSonioxKey() else {
+                throw LiveDictationConfigurationError.missingSonioxKey
             }
-        }
-        guard !Task.isCancelled else {
-            await session.cancel()
-            throw CancellationError()
-        }
-
-        liveSession = session
-        liveAudioTask = Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                for await samples in buffer.stream {
-                    try Task.checkCancellation()
-                    guard !buffer.hasOverflowed else {
-                        throw LiveAudioFeedError(
-                            message: "Soniox audio buffering overflowed while the connection was stalled."
-                        )
+            try Task.checkCancellation()
+            let settings = SettingsStore.shared
+            let explicitHints = settings.language == "auto" ? settings.autoLanguages : [settings.language]
+            let hints = explicitHints.isEmpty
+                ? SonioxConfiguration.preferredLanguageHints(Locale.preferredLanguages) : explicitHints
+            let session = makeLiveSession(SonioxConfiguration(
+                apiKey: apiKey,
+                region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
+                languageHints: hints,
+                terms: Self.sonioxTerms(from: Vocabulary.shared.terms),
+                languageHintsStrict: !explicitHints.isEmpty
+            ))
+            return try await withTaskCancellationHandler {
+                do {
+                    let connectionStart = ContinuousClock.now
+                    try await session.start { [weak self] partial in
+                        await MainActor.run { [weak self] in
+                            guard let self, self.startupGeneration == owner,
+                                  self.state != .idle else { return }
+                            HUD.shared.updatePartial(partial)
+                        }
                     }
-                    try await session.append(samples)
+                    Log.info("Soniox dictation connection ready in \(connectionStart.duration(to: .now))")
+                    for await packet in buffer.stream {
+                        try Task.checkCancellation()
+                        try Self.checkLiveAudioBuffer(buffer)
+                        try await session.append(packet)
+                    }
+                    try Task.checkCancellation()
+                    try Self.checkLiveAudioBuffer(buffer)
+                    let text = try await session.finish().trimmingCharacters(in: .whitespacesAndNewlines)
+                    return CloudTranscript(text: text, language: await session.detectedLanguage())
+                } catch {
+                    await session.cancel()
+                    throw error
                 }
-                guard !buffer.hasOverflowed else {
-                    throw LiveAudioFeedError(
-                        message: "Soniox audio buffering overflowed while the connection was stalled."
-                    )
-                }
-                return nil
-            } catch {
-                buffer.finish()
-                await session.cancel()
-                await MainActor.run { [weak self] in
-                    // A cancelled older session must never change a newer HUD.
-                    guard let self, self.state == .recording,
-                          self.liveAudioBuffer === buffer else { return }
-                    self.recorder.onSamples = nil
-                    HUD.shared.update(L("Cloud unavailable · Recording continues locally"))
-                    Log.warn("Live dictation feed failed; microphone capture continues for local recovery")
-                }
-                return error.localizedDescription
+            } onCancel: {
+                Task { await session.cancel() }
             }
+        } catch {
+            buffer.finish()
+            if !Task.isCancelled, state == .recording, liveAudioBuffer === buffer {
+                recorder.onSamples = nil
+                if recordingNotice == nil {
+                    HUD.shared.update(L("Cloud unavailable · Recording continues locally"))
+                }
+            }
+            throw error
+        }
+    }
+
+    private static func checkLiveAudioBuffer(_ buffer: LiveAudioChunkBuffer) throws {
+        if buffer.hasOverflowed {
+            throw LiveAudioFeedError(message: "Soniox audio buffering overflowed while the connection was stalled.")
         }
     }
 
@@ -391,20 +384,12 @@ public final class DictationController {
         liveAudioBuffer = nil
         liveAudioTask?.cancel()
         liveAudioTask = nil
-        if let liveSession {
-            Task { await liveSession.cancel() }
-        }
-        liveSession = nil
     }
 
     private func cancelFinishingLiveCapture(ownedBy owner: Int? = nil) {
         if let owner, finishingLiveOwner != owner { return }
         finishingLiveAudioTask?.cancel()
         finishingLiveAudioTask = nil
-        if let finishingLiveSession {
-            Task { await finishingLiveSession.cancel() }
-        }
-        finishingLiveSession = nil
         finishingLiveOwner = nil
     }
 
@@ -499,15 +484,12 @@ public final class DictationController {
         let headStart = usableSpeculation(finalSamples: samples)
         speculative = nil
 
-        // Stop accepting chunks, then let the one feed task drain every chunk
-        // already captured before asking Soniox to finalize.
+        // Flush the last packet; the cloud task drains the buffered audio and
+        // finalizes even when the user stops before the connection is ready.
         liveAudioBuffer?.finish()
         liveAudioBuffer = nil
-        let sessionBeingFinalized = liveSession
         let audioTaskBeingFinalized = liveAudioTask
-        liveSession = nil
         liveAudioTask = nil
-        finishingLiveSession = sessionBeingFinalized
         finishingLiveAudioTask = audioTaskBeingFinalized
 
         MediaPauser.shared.resumeIfPaused()
@@ -532,24 +514,15 @@ public final class DictationController {
                 var cloudText: String?
                 var cloudLanguage: String?
                 var cloudFailure: String?
-                if let sessionBeingFinalized {
-                    if let feedFailure = await audioTaskBeingFinalized?.value {
-                        cloudFailure = feedFailure
-                        await sessionBeingFinalized.cancel()
-                    } else {
-                        do {
-                            let finalized = try await sessionBeingFinalized.finish()
-                                .trimmingCharacters(in: .whitespacesAndNewlines)
-                            if finalized.isEmpty {
-                                cloudFailure = "Soniox finalized without a transcript."
-                            } else {
-                                cloudText = finalized
-                                cloudLanguage = await sessionBeingFinalized.detectedLanguage()
-                            }
-                        } catch {
-                            try Task.checkCancellation()
-                            cloudFailure = error.localizedDescription
-                        }
+                if let audioTaskBeingFinalized {
+                    do {
+                        let result = try await audioTaskBeingFinalized.value
+                        cloudText = result.text
+                        cloudLanguage = result.language
+                        if result.text.isEmpty { cloudFailure = "No text returned" }
+                    } catch {
+                        try Task.checkCancellation()
+                        cloudFailure = Self.cloudFailureSummary(error)
                     }
                 }
                 try Task.checkCancellation()
@@ -671,6 +644,23 @@ public final class DictationController {
             }
             await operation(owner)
         }
+    }
+
+    private static func cloudFailureSummary(_ error: Error) -> String {
+        if let feedError = error as? LiveAudioFeedError { return feedError.message }
+        if error is LiveDictationConfigurationError { return "Missing Soniox key" }
+        if error is APIKeyStoreError { return "Soniox key could not be read" }
+        if let error = error as? SonioxTranscriberError {
+            switch error {
+            case .server(let code, _, _, _): return "Soniox server error \(code)"
+            case .finalizationTimedOut: return "Finalization timed out"
+            case .transport("Timed out sending audio to Soniox."): return "Soniox audio send timed out"
+            case .transport("Timed out connecting to Soniox."): return "Soniox connection timed out"
+            case .transport: return "Soniox connection or audio send failed"
+            default: break
+            }
+        }
+        return "Soniox stream ended unexpectedly"
     }
 
     private static func localModelLabel(for engine: String) -> String {

@@ -172,7 +172,10 @@ to reduce accidental switches; recognition is still best-effort.
 Use **All supported languages** to remove a saved restriction. If the live
 connection fails, the panel reports it while microphone recording continues;
 the retained audio is transcribed locally after you release the shortcut.
-Stalled audio sends time out after 10 seconds, and finalization after 5 seconds.
+Dictation starts as soon as the microphone is ready, while Soniox connects in
+parallel. Up to 12 seconds of audio are buffered in 100 ms packets. The cloud
+connection has a 5-second startup deadline. Stalled audio sends time out after
+10 seconds and finalization after 5 seconds.
 
 ### Floating panel
 
