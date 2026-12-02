@@ -443,6 +443,14 @@ public enum SelfTest {
     /// Global hotkey firing + clipboard-swap ⌘V paste into a real NSTextView.
     @MainActor
     static func keysTest() async {
+        // A synthesized global shortcut also reaches other Vocaret processes.
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.jancuhel.vocaret")
+            .contains(where: { $0.processIdentifier != currentPID }) else {
+            fail("[keys] another Vocaret instance is running; no global key events were posted")
+            return
+        }
+
         emit("[keys] checking Accessibility (auto-paste + synthesized keys need it)…")
         var trusted = Permissions.accessibilityGranted(promptIfNeeded: true)
         if !trusted {
@@ -458,21 +466,19 @@ public enum SelfTest {
         }
         emit("[keys] Accessibility granted")
 
-        // 1. Hotkey: register ⌃⌥Space, synthesize the keystroke, expect the handler.
         let fired = Flag()
-        // Use the configured dictation hotkey (default ⌃⌥D — ⌃⌥Space is macOS
-        // "next input source" on multi-layout Macs and would switch keyboards).
         let keyCode = SettingsStore.shared.dictationKeyCode
         let modifiers = SettingsStore.shared.dictationModifiers
         do {
             try HotkeyManager.shared.register(id: 77, keyCode: keyCode, modifiers: modifiers) { fired.value = true }
+            postKey(keyCode: CGKeyCode(keyCode), flags: HotkeyManager.cgFlags(carbonModifiers: modifiers))
+            try? await Task.sleep(for: .seconds(1))
+            HotkeyManager.shared.unregister(id: 77)
+            check(fired.value, "[keys] \(HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers)) global hotkey handler fired")
         } catch {
             fail("[keys] hotkey registration threw: \(error)")
+            return
         }
-        postKey(keyCode: CGKeyCode(keyCode), flags: HotkeyManager.cgFlags(carbonModifiers: modifiers))
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        HotkeyManager.shared.unregister(id: 77)
-        check(fired.value, "[keys] \(HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers)) global hotkey handler fired")
 
         // 2. Paste into a real text view in our own window.
         //
