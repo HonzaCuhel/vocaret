@@ -168,7 +168,7 @@ final class SonioxDiarizationStreamingTests: XCTestCase {
             try await subject.append([0.1])
             XCTFail("A cancelled session must remain closed")
         } catch {
-            XCTAssertEqual(error as? SonioxTranscriberError, .invalidState)
+            XCTAssertEqual(error as? SonioxTranscriberError, .cancelled)
         }
     }
 

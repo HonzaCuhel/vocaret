@@ -170,6 +170,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     }
 
     func append(_ samples: [Float]) async throws {
+        if case .failure(let error) = terminalResult { throw error }
         guard state == .running else { throw SonioxTranscriberError.invalidState }
         guard !samples.isEmpty else { return }
 

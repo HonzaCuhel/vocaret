@@ -29,6 +29,10 @@ public enum L10n {
     static let cs: [String: String] = [
         "Dictation and meeting audio go to Soniox. Enabled AI formatting and meeting notes send transcript text to OpenAI. Saved history remains on this Mac.": "Zvuk diktování a meetingů jde do Sonioxu. Zapnuté AI formátování a poznámky z meetingů posílají text do OpenAI. Uložená historie zůstává na tomto Macu.",
         "Dictation and meeting audio go to your selected Soniox region. Saved history and local AI notes remain on this Mac.": "Zvuk diktování a meetingů jde do vybraného regionu Sonioxu. Uložená historie a lokální AI poznámky zůstávají na tomto Macu.",
+        "Listening…": "Poslouchám…",
+        "Microphone stopped · Press to insert captured speech": "Mikrofon se zastavil · Stisknutím vložíte zachycený text",
+        "Meeting notes model": "Model pro poznámky z meetingu",
+        "Meeting notes use GPT-5 nano. Dictation is delivered immediately without an AI editing request.": "Poznámky používají GPT-5 nano. Diktování se vloží hned, bez čekání na AI úpravu.",
         "AI model for dictation and meeting notes": "AI model pro diktování a poznámky z meetingu",
         "Speaker": "Mluvčí",
         "Call": "Hovor",

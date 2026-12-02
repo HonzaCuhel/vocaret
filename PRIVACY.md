@@ -6,41 +6,37 @@ This document states exactly what leaves the Mac in each mode.
 ## What leaves your Mac
 
 With **Whisper or Parakeet selected**, microphone audio and transcripts stay on
-the Mac. Speech recognition uses Core ML and optional cleanup uses
-`llama-server` on `127.0.0.1`.
+the Mac. Speech recognition uses Core ML. Normal dictation makes no additional AI
+formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
 With **Soniox selected**, Vocaret opens a WebSocket to the chosen Soniox EU or
 US endpoint while dictation is active. The API key must belong to a project in
 that same region; Soniox notes that regional access may require contacting its
 support. Vocaret sends 16 kHz microphone audio plus
 language hints and your vocabulary terms, and receives partial/final transcript
-tokens. The complete audio is also retained in memory for local fallback; a
-cloud failure does not upload it elsewhere. Soniox documents no storage for
+tokens using `stt-rt-v6`. In automatic mode with no explicit language list, hints
+come from supported macOS preferred languages and remain soft, so other languages
+can still be recognized. An explicit language selection remains restrictive.
+Cloud dictation stores a recovery WAV in a unique mode-0700 temporary directory
+instead of retaining all audio in RAM. It is removed after completion,
+cancellation or orderly termination; a crash can leave a temporary file until
+system cleanup. Local fallback reads this WAV incrementally; a cloud failure
+does not upload it elsewhere. Soniox documents no storage for
 real-time requests unless storage is explicitly enabled (Vocaret does not enable
 it) and separate [EU data residency](https://soniox.com/docs/data-residency).
 Review [Soniox security and privacy](https://soniox.com/docs/security-and-privacy)
 before opting in.
 
 When a Soniox key is connected, Settings also calls the selected region's
-`/v1/usage/summary` endpoint to display the exact month-to-date `stt-rt-v5`
-cost, request count, and processed audio duration. That request sends the API
+`/v1/usage/summary` endpoint to display the month-to-date real-time speech-model
+cost (including both v5 and v6 after an upgrade), request count, and processed audio duration. That request sends the API
 key for authentication but no recording or transcript.
 
-With **OpenAI nano selected for AI cleanup**, Vocaret sends the completed
-transcript text, the cleanup instructions, and your vocabulary terms to the
-OpenAI Responses API using GPT-5.4 nano. It does not send audio. Requests use
-`store: false`. Interactive dictation uses one compact plain-text request,
-low reasoning, up to 4,096 output tokens and a total cleanup deadline of 12–45
-seconds based on text length. **Insert without formatting** stops waiting and
-uses the raw transcript immediately. An error, timeout, empty response, or
-suspicious rewrite is discarded; an on-screen notice identifies the unformatted
-fallback. There are no serial repair or meaning-review requests on this
-interactive path. Text containing repair cues such as “actually” must retain
-its words and order or the output is discarded, including otherwise harmless
-repetition removal. History, Copy Last, and insertion use the same final result
-after cleanup and personal spelling corrections. A conservative local language
-check can reject a confident language change; it cannot guarantee that speech
-recognition detected the right language.
+Normal dictation inserts the finalized speech transcript immediately after local
+personal-spelling corrections. It does not send the text to OpenAI or start a
+local cleanup model, even if an older installation had AI dictation cleanup
+enabled. History, Copy Last and insertion share that same final result. Optional
+meeting notes can still use GPT-5 nano as described below.
 
 Review the [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
 before opting in.
@@ -69,7 +65,7 @@ server.
    TDT 0.6B v3 Core ML model (~500 MB) from Hugging Face (repository
    `FluidInference/parakeet-tdt-0.6b-v3-coreml`).
 
-After local model downloads, Whisper/Parakeet with local Qwen cleanup works
+After local model downloads, Whisper/Parakeet dictation and local Qwen meeting notes work
 offline. Soniox and GPT-5 nano each require networking and their own paid API
 access.
 

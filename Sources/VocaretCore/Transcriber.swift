@@ -170,6 +170,19 @@ public actor Transcriber {
         }
     }
 
+    func transcribeCloudFallback(fileURL: URL) async throws -> (text: String, language: String?) {
+        let fallbackGeneration = modelGeneration
+        do {
+            let segments = try await transcribeMeetingFile(fileURL: fileURL, engine: "whisper")
+            let output = (text: segments.map(\.text).joined(separator: " "), language: _lastLanguage)
+            await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
+            return output
+        } catch {
+            await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
+            throw error
+        }
+    }
+
     private func unloadCloudFallbackIfStillOwned(generation: Int) async {
         guard activeMeetings == 0, ModelLifecyclePolicy.shouldUnloadCloudFallback(
             startingGeneration: generation,

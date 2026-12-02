@@ -32,7 +32,22 @@ public enum AudioCaptureError: Error, LocalizedError {
 /// connect, headset unplugged → `AVAudioEngineConfigurationChange`) we can
 /// rebuild the converter for the new input format and keep recording into
 /// the same buffer/file instead of silently stopping.
-public final class MicRecorder {
+protocol DictationMicrophone: AnyObject {
+    var level: Float { get }
+    var onSamples: (@Sendable ([Float]) -> Void)? { get set }
+    var onInterrupted: ((Error?) -> Void)? { get set }
+    func startInMemory() throws
+    func startToFile(url: URL) throws
+    func stop() -> [Float]
+    func snapshot() -> [Float]
+    func activitySnapshot(tailSeconds: Double) -> RecordingActivitySnapshot
+}
+
+extension DictationMicrophone {
+    func activitySnapshot() -> RecordingActivitySnapshot { activitySnapshot(tailSeconds: 1.5) }
+}
+
+public final class MicRecorder: DictationMicrophone {
     public static let whisperSampleRate: Double = 16_000
 
     public private(set) var isRunning = false
@@ -226,8 +241,8 @@ public final class MicRecorder {
             sampleLock.lock()
             if file == nil {
                 samples.append(contentsOf: chunk)
-                activity.append(chunk)
             }
+            activity.append(chunk)
             let onSamples = _onSamples
             sampleLock.unlock()
             onSamples?(chunk)

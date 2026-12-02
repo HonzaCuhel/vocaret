@@ -313,15 +313,14 @@ struct SettingsView: View {
                 }
             }
             Section(L("AI cleanup")) {
-                Toggle(L("Clean dictation with AI"), isOn: $settings.cleanDictation)
                 Toggle(L("Structure meeting notes with AI"), isOn: $settings.cleanMeetings)
-                if settings.cleanDictation || settings.cleanMeetings {
-                    Picker(L("AI model for dictation and meeting notes"), selection: $settings.dictationCleanupModel) {
+                if settings.cleanMeetings {
+                    Picker(L("Meeting notes model"), selection: $settings.dictationCleanupModel) {
                         Text(L("Local Qwen3 4B")).tag("local")
                         Text("OpenAI nano").tag("gpt-5-nano")
                     }
                     Text(settings.dictationCleanupModel == "gpt-5-nano"
-                         ? L("Dictation: GPT-5.4 nano. Meeting notes: GPT-5 nano. Only text is sent to OpenAI.")
+                         ? L("Meeting notes use GPT-5 nano. Dictation is delivered immediately without an AI editing request.")
                          : L("Private local formatting. Requires the optional 2.4 GB model."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -348,8 +347,6 @@ struct SettingsView: View {
                                 }
                             }
                         }
-                        LabeledContent(L("Dictation API price"), value: "$0.20 / 1M input · $1.25 / 1M output tokens")
-                            .font(.caption)
                         LabeledContent(L("Meeting API price"), value: "$0.05 / 1M input · $0.40 / 1M output tokens")
                             .font(.caption)
                         HStack {
@@ -384,7 +381,6 @@ struct SettingsView: View {
                 }
             }
             Section(L("Behaviour")) {
-                Toggle(L("Show the recording overlay"), isOn: $settings.showHUD)
                 Toggle(L("Pause Spotify / Music while recording, resume after"), isOn: $settings.pauseMedia)
                 Toggle(L("Keep a history of dictations on this Mac"), isOn: $settings.keepDictationHistory)
                 Toggle(L("Keep raw meeting audio after transcribing"), isOn: $settings.keepRecordings)
@@ -475,15 +471,15 @@ struct SettingsView: View {
     }
 
     private var dataFlowDescription: String {
-        if settings.asrEngine == "soniox", settings.cleanDictation || settings.cleanMeetings,
+        if settings.asrEngine == "soniox", settings.cleanMeetings,
            settings.dictationCleanupModel == "gpt-5-nano" {
-            return L("Dictation and meeting audio go to Soniox. Enabled AI formatting and meeting notes send transcript text to OpenAI. Saved history remains on this Mac.")
+            return L("Dictation and meeting audio go to Soniox. Enabled meeting notes send transcript text to OpenAI; dictation has no extra AI request. Saved history remains on this Mac.")
         }
         if settings.asrEngine == "soniox" {
             return L("Dictation and meeting audio go to your selected Soniox region. Saved history and local AI notes remain on this Mac.")
         }
-        if settings.cleanDictation || settings.cleanMeetings, settings.dictationCleanupModel == "gpt-5-nano" {
-            return L("Audio stays on this Mac. After local transcription, transcript text is sent to OpenAI for formatting.")
+        if settings.cleanMeetings, settings.dictationCleanupModel == "gpt-5-nano" {
+            return L("Audio stays on this Mac. Only enabled meeting notes send transcript text to OpenAI; dictation stays local.")
         }
         return L("Local speech engines keep audio on this Mac. See PRIVACY.md for the exact details.")
     }

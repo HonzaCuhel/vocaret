@@ -113,9 +113,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(appearanceItem)
 
         menu.addItem(makeToggle(title: L("Hold Hotkey to Talk (release inserts)"), action: #selector(togglePushToTalk)))
-        menu.addItem(makeToggle(title: L("Show Recording Overlay"), action: #selector(toggleShowHUD)))
         menu.addItem(makeToggle(title: L("Pause Music While Recording"), action: #selector(togglePauseMedia)))
-        menu.addItem(makeToggle(title: L("Clean Dictation with AI"), action: #selector(toggleCleanDictation)))
         menu.addItem(makeToggle(title: L("Structure Meetings with AI"), action: #selector(toggleCleanMeetings)))
         menu.addItem(makeToggle(title: L("Keep Meeting Audio Files"), action: #selector(toggleKeepRecordings)))
         menu.addItem(makeToggle(title: L("Start at Login"), action: #selector(toggleLoginItem)))

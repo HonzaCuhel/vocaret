@@ -51,6 +51,7 @@ public enum SelfTest {
             emit("=== Vocaret self-test: \(mode) ===")
             switch mode {
             case "mic": await micTest(seconds: seconds)
+            case "mic-capture": await micCaptureTest(seconds: seconds)
             case "tap": await tapTest(seconds: seconds)
             case "llm": await llmTest()
             case "meeting": await meetingTest(seconds: seconds)
@@ -77,6 +78,34 @@ public enum SelfTest {
     }
 
     // MARK: - Individual checks
+
+    /// Exercise the cloud recorder's file path without uploading audio or
+    /// loading an ASR/LLM model. All captured audio is deleted before returning.
+    @MainActor
+    static func micCaptureTest(seconds: Double) async {
+        guard await Permissions.requestMicrophone() else { fail("[mic-capture] microphone permission denied"); return }
+        do {
+            let recording = try DictationRecoveryRecording()
+            defer { recording.remove() }
+            let recorder = MicRecorder()
+            defer { recorder.stop() }
+            try recorder.startToFile(url: recording.url)
+            let speaker = speak(czechSample, voice: "Zuzana")
+            try? await Task.sleep(for: .seconds(seconds))
+            speaker?.terminate()
+            let activity = recorder.activitySnapshot()
+            check(recorder.snapshot().isEmpty, "[mic-capture] full audio is not retained in RAM")
+            recorder.stop()
+            let reader = try MeetingAudioFileReader(url: recording.url)
+            var count = 0
+            while let block = try reader.next() { count += block.count }
+            emit("[mic-capture] disk_samples=\(count) activity_samples=\(activity.sampleCount) peak=\(activity.peakEnergy)")
+            check(count > Int(seconds * 16_000 * 0.5), "[mic-capture] native capture writes the expected duration")
+            check(activity.sampleCount > 0, "[mic-capture] file mode tracks duration and activity")
+            recording.remove()
+            check(!FileManager.default.fileExists(atPath: recording.url.path), "[mic-capture] private audio is removed")
+        } catch { fail("[mic-capture] \(error.localizedDescription)") }
+    }
 
     /// Live microphone → in-memory 16 kHz samples → Whisper.
     @MainActor
@@ -496,13 +525,25 @@ public enum SelfTest {
         }
 
         let pasteboard = NSPasteboard.general
+        let savedClipboard = (pasteboard.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+        defer {
+            if ["ORIGINAL CLIPBOARD", "Schránka only"].contains(pasteboard.string(forType: .string) ?? "") {
+                pasteboard.clearContents()
+                if !savedClipboard.isEmpty { pasteboard.writeObjects(savedClipboard) }
+            }
+        }
         pasteboard.clearContents()
         pasteboard.setString("ORIGINAL CLIPBOARD", forType: .string)
 
         let previousShowHUD = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = true
         defer { SettingsStore.shared.showHUD = previousShowHUD }
-        HUD.shared.beginTranscribing(status: "Cleaning…", hint: "Cancel")
+        HUD.shared.beginDictation(status: "Finalizing…", hint: "Cancel")
+        check(window.isKeyWindow, "[keys] compact recorder preserves the target window's keyboard focus")
         let payload = "Ahoj světe — pasted by Vocaret"
         let outcome = await TextInserter.insert(payload)
         HUD.shared.hide(immediately: true)
@@ -519,7 +560,12 @@ public enum SelfTest {
         textView.string = ""
         window.makeFirstResponder(textView)
         textView.insertText("Před: ", replacementRange: NSRange(location: 0, length: 0))
-        _ = await TextInserter.insert("vloženo")
+        // Publish the programmatically changed text and caret through AppKit's
+        // accessibility bridge before acting as an external accessibility client.
+        try? await Task.sleep(for: .milliseconds(100))
+        emit("[keys] caret before insertion: \(textView.selectedRange()) keyWindow=\(window.isKeyWindow)")
+        let caretOutcome = await TextInserter.insert("vloženo")
+        emit("[keys] caret insert outcome: \(caretOutcome)")
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         emit("[keys] caret-insert result: \"\(textView.string)\"")
         check(textView.string.contains("Před: vloženo"), "[keys] text inserted at the caret, existing content preserved")
@@ -614,6 +660,9 @@ public enum SelfTest {
         SettingsStore.shared.showHUD = true
         defer { SettingsStore.shared.showHUD = originalShowHUD }
         let dir = (outputURL?.deletingLastPathComponent() ?? FileManager.default.temporaryDirectory)
+        HUD.shared.beginDictation(status: L("Preparing microphone…"), hint: L("Esc cancels"))
+        check(HUD.shared.isPanelVisible, "[hud] hotkey immediately shows compact feedback")
+        check(HUD.shared.isCompactRecorder, "[hud] dictation uses the compact recorder")
         var phase = 0.0
         HUD.shared.beginRecording(status: "Live · Soniox", hint: "Release to insert · ⌃⌥D · Esc cancels") {
             phase += 0.09
@@ -633,14 +682,11 @@ public enum SelfTest {
         )
         check(HUD.shared.model.partialText == longTranscript + "TADY JE POSLEDNÍ ČESKÁ VĚTA", "[hud] display preserves the complete dictation")
         HUD.shared.beginTranscribing(status: "Finalizing…", hint: "Esc cancels")
-        var skippedFormatting = false
-        HUD.shared.model.insertWithoutFormatting = { skippedFormatting = true }
         check(!HUD.shared.model.partialText.isEmpty, "[hud] finalization preserves the live transcript")
         try? await Task.sleep(nanoseconds: 600_000_000)
         check(HUD.shared.model.phase == .transcribing, "[hud] pill entered transcribing phase")
         await renderPill(to: dir.appendingPathComponent("hud-transcribing.png"))
-        HUD.shared.model.insertWithoutFormatting?()
-        check(skippedFormatting, "[hud] insert-without-formatting action is available during cleanup")
+        check(HUD.shared.model.insertWithoutFormatting == nil, "[hud] dictation has no formatting step to wait for")
         HUD.shared.setPointerInside(true)
         HUD.shared.hide(immediately: true)
         check(!HUD.shared.isPanelVisible, "[hud] completed dictation closes immediately even while hovered")
@@ -693,8 +739,9 @@ public enum SelfTest {
 
     @MainActor
     private static func renderPill(to url: URL, expectedTail: String? = nil, followingTranscript: String? = nil) async {
-        let view = NSHostingView(rootView: CompanionView(recorder: HUD.shared.model, companion: .shared, app: .shared))
-        let size = NSSize(width: 460, height: max(200, view.fittingSize.height))
+        let view = NSHostingView(rootView: HUD.shared.makeContentView())
+        let size = NSSize(width: HUD.shared.isCompactRecorder ? 420 : 460,
+            height: max(HUD.shared.isCompactRecorder ? 86 : 200, view.fittingSize.height))
         view.frame = NSRect(origin: .zero, size: size)
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 1).cgColor

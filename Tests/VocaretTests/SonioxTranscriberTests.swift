@@ -3,6 +3,24 @@ import XCTest
 @testable import VocaretCore
 
 final class SonioxTranscriberTests: XCTestCase {
+    func testAudioAfterServerRejectionReportsOriginalCause() async throws {
+        let transport = FakeSonioxTransport()
+        let subject = SonioxTranscriber(configuration: configuration, transport: transport)
+        try await subject.start(onPartial: { _ in })
+        await transport.publish(Data(#"{"error_code":400,"error_type":"invalid_request","error_message":"Unsupported model"}"#.utf8))
+        let deadline = ContinuousClock.now
+        while !(await transport.isClosed()), deadline.duration(to: .now) < .seconds(1) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        do {
+            try await subject.append([0.1])
+            XCTFail("Rejected stream must fail")
+        } catch {
+            XCTAssertEqual(error as? SonioxTranscriberError,
+                .server(code: 400, type: "invalid_request", message: "Unsupported model", requestID: nil))
+        }
+    }
+
     func testCancellingStartupClosesBlockedConnectOrConfigurationPromptly() async throws {
         for blockConnect in [false, true] {
             let transport = FakeSonioxTransport(blockConfiguration: !blockConnect, blockConnect: blockConnect)
