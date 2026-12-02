@@ -5,28 +5,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusController: StatusItemController?
     private let dictation = DictationController()
     private let meeting = MeetingController()
-    private var recordingForAssistant = false
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         Appearance.apply(SettingsStore.shared.appearance)
         MainWindowController.installMainMenu()
         statusController = StatusItemController(dictation: dictation, meeting: meeting)
         AppModel.shared.toggleMeeting = { [weak self] in self?.meeting.toggle() }
-        CompanionModel.shared.noteDictation(TranscriptHistory.shared.last?.text ?? "")
-        dictation.transcriptDestination = { [weak self] in
-            guard self?.recordingForAssistant == true else { return nil }
-            return { CompanionModel.shared.acceptDictation($0) }
+        HUD.shared.model.cancelRecording = { [weak self] in
+            self?.dictation.cancel()
+            self?.meeting.cancel()
         }
-        CompanionModel.shared.toggleRecording = { [weak self] in
-            guard let self else { return }
-            if CompanionModel.shared.mode == .meeting { self.meeting.toggle() }
-            else {
-                self.recordingForAssistant = CompanionModel.shared.mode == .chat
-                self.dictation.toggle()
-                self.recordingForAssistant = false
-            }
-        }
-        CompanionModel.shared.cancelRecording = { [weak self] in self?.dictation.cancel(); self?.meeting.cancel() }
         registerHotkeys()
         LLMCleaner.shared.reapStaleServer()
         MediaPauser.shared.primePermissions()
@@ -45,7 +33,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             let settings = SettingsStore.shared
             let target = ModelLifecyclePolicy.preloadTarget(engine: settings.asrEngine)
             if target != .none, settings.keepModelLoaded {
-                HUD.shared.flash("Preparing the selected speech model…", seconds: 4)
                 await Transcriber.shared.preload()
             }
             let ready: Bool
@@ -57,13 +44,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 ready = await Transcriber.shared.isReady
             }
             // Don't talk over an active recording the user already started.
-            guard dictation.state == .idle, meeting.state == .idle else { return }
-            if ready {
-                HUD.shared.flash("Vocaret ready — press \(SettingsStore.shared.dictationHotkeyLabel) and speak", seconds: 3)
-            } else if target == .none {
-                HUD.shared.flash("Add your Soniox API key in Settings to use live transcription", seconds: 5)
-            } else {
-                HUD.shared.flash("Speech model failed to load — check the log", seconds: 5)
+            guard !CaptureState.isActive else { return }
+            if !ready {
+                let status = target == .none ? "Add your Soniox API key in Settings to use live transcription"
+                    : "Speech model failed to load — check the log"
+                HUD.shared.flash(status, seconds: 5)
             }
             // Only now (never before the model is up — a modal alert would
             // stall the launch path) nag about the permission that makes
@@ -101,7 +86,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         // Finalize any WAV being written and free the LLM server.
-        CompanionModel.shared.cancel()
         meeting.stopForTermination()
         dictation.stopForTermination()
         LLMCleaner.shared.terminateServerNow()

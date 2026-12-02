@@ -111,7 +111,6 @@ public final class MediaPauser: @unchecked Sendable {
     /// Pause every running player that is currently playing. Non-blocking.
     public func pauseIfPlaying(completion: (([Player]) -> Void)? = nil) {
         guard SettingsStore.shared.pauseMediaWhileRecording else { completion?([]); return }
-        Task { @MainActor in CompanionModel.shared.mediaStatus = nil }
         let players = runningMediaApps()
         guard !players.isEmpty else { completion?([]); return }
         queue.async { [self] in
@@ -125,7 +124,6 @@ public final class MediaPauser: @unchecked Sendable {
                 if automationStatus(player) == OSStatus(errAEEventWouldRequireUserConsent) {
                     Log.info("Automation for \(player.name) not decided yet — not pausing it mid-recording; will ask afterwards")
                     primeAfterRecording.append(player)
-                    Task { @MainActor in CompanionModel.shared.mediaStatus = L("Media pause needs Automation permission.") }
                 } else {
                     ready.append(player)
                 }
@@ -138,7 +136,6 @@ public final class MediaPauser: @unchecked Sendable {
                     let result = run(BrowserMediaScripts.script(browser: player, pausing: true, token: token))?.trimmingCharacters(in: .whitespacesAndNewlines)
                     if result == "changed" { pausedBrowsers.append(player) }
                     else if result == "unavailable" || result == nil {
-                        Task { @MainActor in CompanionModel.shared.mediaStatus = L("YouTube: enable Allow JavaScript from Apple Events in your browser.") }
                         Log.warn("YouTube pause unavailable in \(player.name): enable Automation and Allow JavaScript from Apple Events")
                     }
                     continue

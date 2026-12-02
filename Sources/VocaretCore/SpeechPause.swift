@@ -117,6 +117,18 @@ public enum SpeechPause {
         return trailingSilence >= endOfSpeechSilence
     }
 
+    /// Fast local recognition can refresh the caption while someone is
+    /// speaking. Only start after a little more audio and new voiced frames.
+    static func shouldPreview(on snapshot: RecordingActivitySnapshot, after previousCount: Int) -> Bool {
+        let minimumNewSamples = Int(snapshot.sampleRate * 1.5)
+        guard snapshot.sampleCount - previousCount >= minimumNewSamples,
+              let threshold = speechThreshold(peakEnergy: snapshot.peakEnergy) else { return false }
+        let start = max(0, previousCount - snapshot.tailStartSample)
+        guard start < snapshot.tail.count else { return false }
+        return frameEnergies(Array(snapshot.tail[start...]), sampleRate: snapshot.sampleRate)
+            .contains { $0 > threshold }
+    }
+
     /// True when a transcript covering the first `speculatedCount` samples still
     /// covers everything: the audio recorded after it must be silence, or the
     /// user said something the early decode never heard. The threshold is

@@ -12,25 +12,18 @@ final class SonioxMeetingStressTests: XCTestCase {
             throw XCTSkip("Opt-in ten-minute Soniox protocol/UI replay; no API calls")
         }
         let settings = SettingsStore.shared
-        let companion = CompanionModel.shared
         let app = AppModel.shared
         let savedHUD = settings.showHUD
-        let savedMode = companion.mode
-        let savedExpanded = companion.expanded
-        let savedCapturing = companion.capturing
+        let savedCapturing = CaptureState.isActive
         defer {
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
             settings.showHUD = savedHUD
-            companion.mode = savedMode
-            companion.expanded = savedExpanded
-            companion.capturing = savedCapturing
+            CaptureState.isActive = savedCapturing
             app.liveMeetingTurns = []
             app.meetingState = .idle
         }
         settings.showHUD = true
-        companion.mode = .meeting
-        companion.expanded = true
-        companion.capturing = true
+        CaptureState.isActive = true
         app.meetingState = .recording
         let metrics = ReplayMetrics()
         let configuration = SonioxConfiguration(apiKey: "synthetic-only", region: .eu,

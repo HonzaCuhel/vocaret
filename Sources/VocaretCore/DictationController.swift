@@ -51,7 +51,7 @@ public final class DictationController {
     }
 
     public private(set) var state: State = .idle {
-        didSet { CompanionModel.shared.capturing = state != .idle; onStateChange?(state) }
+        didSet { CaptureState.isActive = state != .idle; onStateChange?(state) }
     }
 
     public var transcriptDestination: (() -> ((String) -> Void)?)?
@@ -73,7 +73,8 @@ public final class DictationController {
     /// A transcription started while the user was still holding the hotkey,
     /// during a pause in speech. `sampleCount` is how much audio it covers, so
     /// finish() can check that nothing was said afterwards before trusting it.
-    private var speculative: (sampleCount: Int, task: Task<String, Error>)?
+    private var speculative: (sampleCount: Int, coversRecording: Bool, task: Task<String, Error>)?
+    private var previewInProgress = false
     private var speechWatcher: Task<Void, Never>?
     private var liveAudioBuffer: LiveAudioChunkBuffer?
     private var liveAudioTask: Task<CloudTranscript, Error>?
@@ -115,9 +116,8 @@ public final class DictationController {
     public func toggle() {
         switch state {
         case .idle:
-            guard !isStarting, !CompanionModel.shared.capturing else { return }
-            CompanionModel.shared.capturing = true
-            if CompanionModel.shared.mode == .meeting { CompanionModel.shared.mode = .dictation }
+            guard !isStarting, !CaptureState.isActive else { return }
+            CaptureState.isActive = true
             gesture.begin(at: Date())
             start()
         case .recording:
@@ -157,8 +157,8 @@ public final class DictationController {
             recoveryRecording = nil
             MediaPauser.shared.resumeIfPaused()
             unregisterCancelHotkey()
-            CompanionModel.shared.capturing = false
-            HUD.shared.hide(immediately: true)
+            CaptureState.isActive = false
+            HUD.shared.hide()
             return
         }
         switch state {
@@ -172,7 +172,7 @@ public final class DictationController {
             MediaPauser.shared.resumeIfPaused()
             unregisterCancelHotkey()
             SoundPlayer.play(.stop)
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
             state = .idle
         case .transcribing:
             let cancelledGeneration = activeJobGeneration
@@ -190,7 +190,7 @@ public final class DictationController {
                 }
             }
             unregisterCancelHotkey()
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
             state = .idle
         case .idle:
             break
@@ -221,7 +221,7 @@ public final class DictationController {
                     isStarting = false
                     startupTask = nil
                     if state == .idle {
-                        CompanionModel.shared.capturing = false
+                        CaptureState.isActive = false
                         unregisterCancelHotkey()
                     }
                 }
@@ -289,7 +289,7 @@ public final class DictationController {
                 hint: holding
                     ? "\(L("Release to insert")) · \(hotkey) · \(L("Esc cancels"))"
                     : "\(L("Press to insert")) · \(hotkey) · \(L("Esc cancels"))",
-                reopen: false, level: { [weak recorder] in recorder?.level ?? 0 }
+                level: { [weak recorder] in recorder?.level ?? 0 }
             )
             registerCancelHotkey()
 
@@ -409,48 +409,48 @@ public final class DictationController {
         return result
     }
 
-    /// While recording, watch for a pause in speech and start transcribing what
-    /// we have so far. People pause before they let go of the key, so by the
-    /// time they do the text is usually already decoded — which is where the
-    /// perceived latency of a dictation actually goes.
+    /// Decode early after a speech pause. Nemotron can also refresh the
+    /// rolling caption during continuous speech, with one bounded decode at a time.
     private func startSpeechWatcher() {
+        let settings = SettingsStore.shared
+        let continuous = recordingEngine == "nemotron"
+            && NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil
         speechWatcher?.cancel()
         speechWatcher = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 150_000_000)
+                try? await Task.sleep(for: .milliseconds(150))
                 guard let self, !Task.isCancelled else { return }
-                await self.speculateIfSpeechPaused()
+                self.updateLocalPreview(continuous: continuous)
             }
         }
     }
 
-    private func speculateIfSpeechPaused() async {
-        guard state == .recording else { return }
+    private func updateLocalPreview(continuous: Bool) {
+        guard state == .recording, !previewInProgress else { return }
         let activity = recorder.activitySnapshot()
-        guard SpeechPause.shouldSpeculate(
-            on: activity,
-            alreadySpeculatedCount: speculative?.sampleCount ?? 0
-        ) else { return }
+        let previousCount = speculative?.sampleCount ?? 0
+        let paused = SpeechPause.shouldSpeculate(on: activity, alreadySpeculatedCount: previousCount)
+        guard paused || (continuous && SpeechPause.shouldPreview(on: activity, after: previousCount)) else { return }
 
-        // The full copy is now made only when a real pause triggers a decode,
-        // not on every 150 ms watcher tick.
-        let samples = recorder.snapshot()
-
-        speculative?.task.cancel()
-        let rate = MicRecorder.whisperSampleRate
-        let count = samples.count
+        let limit = Int(activity.sampleRate * 10)
+        let snapshot = recorder.snapshot()
+        let samples = continuous && snapshot.count > limit ? Array(snapshot.suffix(limit)) : snapshot
+        let count = snapshot.count
+        let owner = startupGeneration
         let task = Task.detached(priority: .userInitiated) {
-            try await Transcriber.shared.transcribe(samples: samples)
+            let text = try await Transcriber.shared.transcribe(samples: samples)
+            try Task.checkCancellation()
+            return text
         }
-        speculative = (count, task)
+        previewInProgress = true
+        speculative = (count, paused && samples.count == count, task)
         Task { [weak self] in
-            guard let text = try? await task.value,
-                  let self,
-                  self.state == .recording,
+            let text = try? await task.value
+            guard let self, self.startupGeneration == owner, self.state == .recording,
                   self.speculative?.sampleCount == count else { return }
-            HUD.shared.updatePartial(text)
+            self.previewInProgress = false
+            if let text, !text.isEmpty { HUD.shared.updatePartial(text) }
         }
-        Log.info("Speculating on \(String(format: "%.1f", Double(count) / rate))s after a pause")
     }
 
     private func cancelSpeculation() {
@@ -458,12 +458,13 @@ public final class DictationController {
         speechWatcher = nil
         speculative?.task.cancel()
         speculative = nil
+        previewInProgress = false
     }
 
     /// The speculative result is only usable if the audio recorded after it was
     /// silence — otherwise the user said something it never heard.
     private func usableSpeculation(finalSamples: [Float]) -> Task<String, Error>? {
-        guard let speculative else { return nil }
+        guard let speculative, speculative.coversRecording else { return nil }
         guard SpeechPause.covers(speculative.sampleCount, of: finalSamples) else {
             Log.info("Speech continued after the pause — transcribing the whole clip")
             return nil
@@ -482,7 +483,9 @@ public final class DictationController {
         recoveryRecording = nil
         recorder.onSamples = nil
         let headStart = usableSpeculation(finalSamples: samples)
+        if headStart == nil { speculative?.task.cancel() }
         speculative = nil
+        previewInProgress = false
 
         // Flush the last packet; the cloud task drains the buffered audio and
         // finalizes even when the user stops before the connection is ready.
@@ -595,10 +598,7 @@ public final class DictationController {
                 try await DictationFinalizer.deliver(
                     finalized,
                     history: .shared,
-                    present: {
-                        CompanionModel.shared.noteDictation($0)
-                        HUD.shared.updatePartial($0)
-                    },
+                    present: { HUD.shared.updatePartial($0) },
                     insert: {
                         if let destination {
                             destination($0)
@@ -608,7 +608,7 @@ public final class DictationController {
                     }
                 )
                 try Task.checkCancellation()
-                HUD.shared.hide(immediately: true)
+                HUD.shared.hide()
             } catch is CancellationError {
                 // cancel() already updated the HUD/state.
             } catch {

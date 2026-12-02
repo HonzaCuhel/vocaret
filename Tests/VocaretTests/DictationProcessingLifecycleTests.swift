@@ -47,7 +47,7 @@ final class DictationProcessingLifecycleTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.url.path))
         controller.cancel()
         await secondGate.open()
-        HUD.shared.hide(immediately: true)
+        HUD.shared.hide()
     }
 
     func testRecorderShowsDeviceAndNetworkWarnings() {

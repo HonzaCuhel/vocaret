@@ -4,30 +4,12 @@ import AppKit
 
 @MainActor
 final class RecorderHUDTests: XCTestCase {
-    func testClosingPanelOnlyHidesCurrentInteractionAndNextRecordingReopensIt() {
-        let hud = HUD.shared
-        let previousShowHUD = SettingsStore.shared.showHUD
-        SettingsStore.shared.showHUD = true
-        defer {
-            hud.hide(immediately: true)
-            SettingsStore.shared.showHUD = previousShowHUD
-        }
-        hud.beginRecording(status: "Recording", hint: "Stop", level: { 0 })
-        hud.hideCompanion()
-        XCTAssertFalse(hud.isPanelVisible)
-        XCTAssertTrue(SettingsStore.shared.showHUD, "Closing a window must not turn off future recording feedback")
-        hud.update("Still recording")
-        XCTAssertFalse(hud.isPanelVisible, "Updates must respect an explicitly hidden interaction")
-        hud.beginRecording(status: "Next recording", hint: "Stop", level: { 0 })
-        XCTAssertTrue(hud.isPanelVisible)
-    }
-
     func testExplicitlyDisabledFeedbackStaysDisabledOnNextRecording() {
         let hud = HUD.shared
         let previousShowHUD = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = false
         defer {
-            hud.hide(immediately: true)
+            hud.hide()
             SettingsStore.shared.showHUD = previousShowHUD
         }
         hud.beginRecording(status: "Recording", hint: "Stop", level: { 0 })
@@ -35,47 +17,47 @@ final class RecorderHUDTests: XCTestCase {
         XCTAssertFalse(SettingsStore.shared.showHUD)
     }
 
-    func testCompletionToastClosesMeetingPanelAtItsOwnDeadlineEvenWhileHovered() async throws {
+    func testCompletionToastClosesMeetingPanelAtItsOwnDeadline() async throws {
         let hud = HUD.shared
-        let companion = CompanionModel.shared
         let previousShowHUD = SettingsStore.shared.showHUD
-        let previousMode = companion.mode
-        let previousExpanded = companion.expanded
         SettingsStore.shared.showHUD = true
-        companion.mode = .meeting
-        companion.expanded = true
         defer {
-            hud.hide(immediately: true)
-            companion.mode = previousMode
-            companion.expanded = previousExpanded
+            hud.hide()
             SettingsStore.shared.showHUD = previousShowHUD
         }
         hud.beginTranscribing(status: "Finishing", hint: "Wait")
-        hud.setPointerInside(true)
         hud.flash("Meeting saved", seconds: 0.01)
         let start = ContinuousClock.now
         while hud.isPanelVisible, start.duration(to: .now) < .seconds(1) {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertFalse(hud.isPanelVisible, "A completed capture must not leave its expanded panel stuck onscreen")
+        XCTAssertFalse(hud.isPanelVisible, "A completed capture must not leave its panel stuck onscreen")
         XCTAssertEqual(hud.model.phase, .hidden)
     }
 
-    func testImmediateHideClosesPanelEvenWhileHoveredAndClearsRecording() {
+    func testOldToastDoesNotCloseNewDictation() async throws {
+        let hud = HUD.shared
+        defer { hud.hide() }
+        hud.flash("Meeting saved", seconds: 0.01)
+        hud.beginDictation(status: "Preparing microphone", hint: "Esc")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(hud.isPanelVisible)
+        XCTAssertEqual(hud.model.statusText, "Preparing microphone")
+    }
+
+    func testHideClosesPanelAndClearsRecording() {
         let hud = HUD.shared
         let previousShowHUD = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = true
         defer {
-            hud.setPointerInside(false)
             SettingsStore.shared.showHUD = previousShowHUD
         }
         hud.beginRecording(status: "Recording", hint: "Stop", level: { 0.5 })
         hud.updatePartial("Hotový text. Finished text.")
         hud.beginTranscribing(status: "Cleaning", hint: "Cancel")
-        hud.setPointerInside(true)
         XCTAssertTrue(hud.isPanelVisible)
 
-        hud.hide(immediately: true)
+        hud.hide()
 
         XCTAssertFalse(hud.isPanelVisible)
         XCTAssertEqual(hud.model.phase, .hidden)
@@ -85,7 +67,7 @@ final class RecorderHUDTests: XCTestCase {
         hud.beginRecording(status: "Next recording", hint: "Stop", level: { 0 })
         XCTAssertTrue(hud.isPanelVisible)
         XCTAssertEqual(hud.model.phase, .recording)
-        hud.hide(immediately: true)
+        hud.hide()
     }
 
     func testBeginRecordingStartsFreshWithSeparateStatusAndHint() {

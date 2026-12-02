@@ -25,7 +25,7 @@ final class DictationCloudStartupTests: XCTestCase {
         settings.asrEngine = "soniox"
         settings.pauseMediaWhileRecording = false
         settings.keepDictationHistory = false
-        CompanionModel.shared.capturing = false
+        CaptureState.isActive = false
         let microphone = StartupMicrophone()
         let delivered = expectation(description: "live synthetic Czech transcript")
         var transcript: String?
@@ -51,7 +51,7 @@ final class DictationCloudStartupTests: XCTestCase {
             settings.sonioxRegion = region
             settings.pauseMediaWhileRecording = pauseMedia
             settings.keepDictationHistory = keepHistory
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
         }
         let began = ContinuousClock.now
         controller.toggle()
@@ -83,7 +83,7 @@ final class DictationCloudStartupTests: XCTestCase {
         settings.keepDictationHistory = false
         settings.asrEngine = "soniox"
         settings.pauseMediaWhileRecording = false
-        CompanionModel.shared.capturing = false
+        CaptureState.isActive = false
         let microphone = StartupMicrophone()
         let session = DelayedStartupSession()
         let delivered = expectation(description: "transcript delivered after delayed cloud startup")
@@ -96,7 +96,7 @@ final class DictationCloudStartupTests: XCTestCase {
             settings.asrEngine = engine
             settings.pauseMediaWhileRecording = pauseMedia
             settings.keepDictationHistory = keepHistory
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
         }
         controller.toggle()
         let clock = ContinuousClock.now
@@ -122,7 +122,7 @@ final class DictationCloudStartupTests: XCTestCase {
         let oldPause = settings.pauseMediaWhileRecording
         settings.asrEngine = "soniox"
         settings.pauseMediaWhileRecording = false
-        CompanionModel.shared.capturing = false
+        CaptureState.isActive = false
         let microphone = StartupMicrophone()
         microphone.interruptDuringStart = true
         let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
@@ -131,7 +131,7 @@ final class DictationCloudStartupTests: XCTestCase {
             controller.cancel()
             settings.asrEngine = oldEngine
             settings.pauseMediaWhileRecording = oldPause
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
         }
         controller.toggle()
         let began = ContinuousClock.now
@@ -148,7 +148,7 @@ final class DictationCloudStartupTests: XCTestCase {
         let previousPause = settings.pauseMediaWhileRecording
         settings.asrEngine = "soniox"
         settings.pauseMediaWhileRecording = false
-        CompanionModel.shared.capturing = false
+        CaptureState.isActive = false
         let microphone = StartupMicrophone()
         let session = RejectedStartupSession()
         let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
@@ -157,7 +157,7 @@ final class DictationCloudStartupTests: XCTestCase {
             controller.cancel()
             settings.asrEngine = previousEngine
             settings.pauseMediaWhileRecording = previousPause
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
         }
         controller.toggle()
         let started = ContinuousClock.now

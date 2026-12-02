@@ -21,46 +21,9 @@
   <a href="https://honzacuhel.github.io/vocaret/"><strong>Project website · Installation &amp; usage guide →</strong></a>
 </p>
 
-<p align="center">
-  <a href="https://honzacuhel.github.io/vocaret/#demo">
-    <img src="docs/assets/vocaret-companion-poster.jpg" width="760"
-         alt="Vocaret: a floating glass companion, voice-reactive 3D sphere and explicit Remember action">
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://honzacuhel.github.io/vocaret/#demo"><strong>▶ Watch the 36-second product film →</strong></a>
-</p>
-
 > **Status: v0.2.2.** An early Apple Silicon release, tested on one Mac. Read
 > [the current limitations](#limitations) before installing.
 
-
-## Floating companion
-
-A translucent native panel with a voice-reactive **3D particle sphere** keeps
-recording controls near your work. It hides after six seconds of idle time;
-hovering, recording, meetings, unsent assistant text and memory editing keep it
-visible. Reopen it with **Show floating panel** in the menu bar.
-
-- **Dictate** inserts at the cursor with `⌃⌥D`.
-- **Remember** opens your last dictation as an editable, local memory draft.
-  Nothing is sent to an agent. Only **Save memory** writes the document.
-- **Ask assistant** continues from your last dictation, with retained conversation
-  context. Review the request and press Send to use your signed-in Codex or Claude
-  CLI. Its microphone adds text to the composer; the global shortcut still dictates
-  into your working app.
-- **Meeting** shows live, local microphone + system-audio transcription.
-
-Codex and Claude share Vocaret's own memory document when explicitly invoked.
-They can **propose** edits; you review and save them. This does not edit their
-private memory databases or attach to an existing agent task. Ordinary dictation
-never invokes these agents or automatically modifies memory.
-
-Spotify, Music and YouTube can pause during recording and resume afterward.
-YouTube needs browser Automation and JavaScript permissions. See
-[setup and verification](docs/floating-companion.md) and
-[privacy details](PRIVACY.md#floating-conversation-and-agent-memory).
 
 ## What it does
 
@@ -184,11 +147,18 @@ connection has a 5-second startup deadline. Stalled audio sends time out after
 
 ### Floating panel
 
-The dictation shortcut always opens a compact, non-activating recorder with live
-text. It shows processing while speech recognition finishes and closes as soon
-as text is inserted or copied. Escape or the close button cancels. There are no
-assistant tabs, model controls or overlay-visibility switches in this flow.
-The separate companion remains available from the menu.
+The dictation shortcut opens a compact, non-activating recorder. The microphone
+drives the waveform, and Nemotron refreshes a rolling caption while you speak.
+On macOS 26 the panel uses Liquid Glass. It shows processing while recognition
+finishes and closes when text is inserted or copied. Escape or the close button
+cancels recording. Meeting captions stay compact in the floating panel, with the
+full feed in the desktop Meetings view. Coach is available in the desktop window.
+
+![The compact Vocaret recorder displaying a live Czech caption](docs/assets/vocaret-recorder.png)
+
+Spotify, Music and YouTube can pause during recording and resume afterward.
+YouTube needs browser Automation and JavaScript permissions. See the
+[media playback privacy details](PRIVACY.md#media-playback).
 
 ### Immediate dictation and meeting notes
 
@@ -291,7 +261,6 @@ swift build
 .build/debug/Vocaret --transcribe audio.wav [--language auto|cs|en|de|…]
 open -W -a ~/Applications/Vocaret.app --args --selftest all 8 --out /tmp/selftest.log
 .build/release/Vocaret --coach
-.build/release/Vocaret --render-companion /tmp/companion # synthetic glass panel previews
 .build/release/Vocaret --render-window /tmp/ui
 .build/release/Vocaret --render-meetings /tmp/meeting-ui # synthetic light/dark previews
 .build/release/Vocaret --selftest meeting-stream # cached Whisper + synthetic speech; no capture

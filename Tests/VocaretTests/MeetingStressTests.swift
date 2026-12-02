@@ -32,25 +32,18 @@ final class MeetingStressTests: XCTestCase {
         XCTAssertFalse(speech.isEmpty)
         let pattern = speech + [Float](repeating: 0, count: 16_000)
 
-        let companion = CompanionModel.shared
         let app = AppModel.shared
         let savedHUD = settings.showHUD
-        let savedMode = companion.mode
-        let savedExpanded = companion.expanded
-        let savedCapturing = companion.capturing
+        let savedCapturing = CaptureState.isActive
         defer {
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
             settings.showHUD = savedHUD
-            companion.mode = savedMode
-            companion.expanded = savedExpanded
-            companion.capturing = savedCapturing
+            CaptureState.isActive = savedCapturing
             app.liveMeetingTurns = []
             app.meetingState = .idle
         }
         settings.showHUD = true
-        companion.mode = .meeting
-        companion.expanded = true
-        companion.capturing = true
+        CaptureState.isActive = true
         app.meetingState = .recording
         let metrics = StressMetrics()
         Self.report("[meeting-stress] preparing cached local model")

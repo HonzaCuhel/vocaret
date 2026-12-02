@@ -57,13 +57,6 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
         openWindow.target = self
         menu.addItem(openWindow)
 
-        let companion = NSMenuItem(title: L("Show floating panel"), action: #selector(showCompanion), keyEquivalent: "")
-        companion.target = self
-        menu.addItem(companion)
-        let hidePanel = NSMenuItem(title: L("Hide floating panel"), action: #selector(hideCompanion), keyEquivalent: "")
-        hidePanel.target = self
-        menu.addItem(hidePanel)
-
         // Shown only while Accessibility is missing — the one condition that
         // makes dictation look silently broken.
         accessibilityWarningItem.title = L("⚠︎ Accessibility not granted — click to fix")
@@ -213,7 +206,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
             + "  (\(settings.dictationHotkeyLabel))"
         meetingItem.title = (meeting.state == .recording ? L("Stop Meeting & Transcribe") : L("Start Meeting Transcription"))
             + "  (\(settings.meetingHotkeyLabel))"
-        cancelItem.isHidden = !CompanionModel.shared.capturing
+        cancelItem.isHidden = !CaptureState.isActive
 
         for item in statusItem.menu?.items ?? [] {
             if let code = item.representedObject as? String {
@@ -246,9 +239,6 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     // MARK: - Actions
-
-    @objc private func hideCompanion() { HUD.shared.hideCompanion() }
-    @objc private func showCompanion() { HUD.shared.showCompanion() }
 
     @objc private func toggleDictation() { dictation.toggle() }
     @objc private func toggleMeeting() { meeting.toggle() }

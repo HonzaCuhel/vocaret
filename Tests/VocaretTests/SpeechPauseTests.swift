@@ -66,6 +66,21 @@ final class SpeechPauseTests: XCTestCase {
         XCTAssertTrue(SpeechPause.shouldSpeculate(on: second, alreadySpeculatedCount: first.count))
     }
 
+    func testFastLocalPreviewRequiresNewSpeechButDoesNotWaitForAPause() {
+        var activity = RecordingActivity(sampleRate: rate)
+        activity.append(speech(0.8))
+        XCTAssertFalse(SpeechPause.shouldPreview(on: activity.snapshot(tailSeconds: 1.5), after: 0))
+        activity.append(speech(0.9))
+        let first = activity.snapshot(tailSeconds: 1.5)
+        XCTAssertTrue(SpeechPause.shouldPreview(on: first, after: 0))
+        XCTAssertFalse(SpeechPause.shouldSpeculate(on: first, alreadySpeculatedCount: 0))
+
+        activity.append(silence(1.6))
+        XCTAssertFalse(SpeechPause.shouldPreview(on: activity.snapshot(tailSeconds: 1.5), after: first.sampleCount))
+        activity.append(speech(0.4))
+        XCTAssertTrue(SpeechPause.shouldPreview(on: activity.snapshot(tailSeconds: 1.5), after: first.sampleCount))
+    }
+
     // MARK: - Is the early transcript still complete?
 
     func testEarlyTranscriptIsUsedWhenOnlySilenceFollowed() {
