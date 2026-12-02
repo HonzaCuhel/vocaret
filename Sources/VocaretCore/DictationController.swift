@@ -627,13 +627,21 @@ public final class DictationController {
                 var cloudLanguage: String?
                 var cloudFailure: String?
                 var localStreamResult: LiveTranscript?
+                var cloudRecovery: Task<(text: String, language: String?, model: String), Error>?
+                defer { cloudRecovery?.cancel() }
                 if let audioTaskBeingFinalized, engine == "nemotron" {
                     localStreamResult = try await audioTaskBeingFinalized.value
                 } else if let audioTaskBeingFinalized {
                     let fallbackReady = await Transcriber.shared.cloudFallbackIsReady()
-                    if fallbackReady && localPreviewWasActive { audioTaskBeingFinalized.cancel() }
-                    let deadline = fallbackReady && !localPreviewWasActive ? Task {
-                        do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
+                    if fallbackReady && localPreviewWasActive && hasLocalSpeech {
+                        // A local preview can appear while the cloud is still
+                        // catching up. Recover in parallel during the short
+                        // grace period for a fully finalized cloud result.
+                        cloudRecovery = Task { try await Self.recoverCloudDictation(recovery, samples: samples) }
+                    }
+                    let stopBudget: Duration = .milliseconds(localPreviewWasActive ? 250 : 1_200)
+                    let deadline = fallbackReady ? Task {
+                        do { try await Task.sleep(for: stopBudget) } catch { return }
                         audioTaskBeingFinalized.cancel()
                     } : nil
                     defer { deadline?.cancel() }
@@ -642,10 +650,11 @@ public final class DictationController {
                         cloudText = result.text
                         cloudLanguage = result.language
                         if result.text.isEmpty { cloudFailure = "No text returned" }
+                        else { cloudRecovery?.cancel() }
                     } catch {
                         try Task.checkCancellation()
                         if audioTaskBeingFinalized.isCancelled {
-                            cloudFailure = localPreviewWasActive ? "Soniox fell behind live audio" : "Soniox stop deadline exceeded"
+                            cloudFailure = "Soniox stop deadline exceeded"
                         } else {
                             cloudFailure = Self.cloudFailureSummary(error)
                         }
@@ -680,10 +689,14 @@ public final class DictationController {
                     }
                     if engine == "soniox" {
                         let fallback: (text: String, language: String?, model: String)
-                        if let recovery {
-                            fallback = try await Transcriber.shared.transcribeCloudFallback(fileURL: recovery.url)
+                        if let cloudRecovery {
+                            fallback = try await withTaskCancellationHandler {
+                                try await cloudRecovery.value
+                            } onCancel: {
+                                cloudRecovery.cancel()
+                            }
                         } else {
-                            fallback = try await Transcriber.shared.transcribeCloudFallback(samples: samples)
+                            fallback = try await Self.recoverCloudDictation(recovery, samples: samples)
                         }
                         text = fallback.text
                         transcriptLanguage = fallback.language
@@ -773,6 +786,15 @@ public final class DictationController {
             }
             await operation(owner)
         }
+    }
+
+    private static func recoverCloudDictation(
+        _ recovery: DictationRecoveryRecording?, samples: [Float]
+    ) async throws -> (text: String, language: String?, model: String) {
+        if let recovery {
+            return try await Transcriber.shared.transcribeCloudFallback(fileURL: recovery.url)
+        }
+        return try await Transcriber.shared.transcribeCloudFallback(samples: samples)
     }
 
     private static func cloudFailureSummary(_ error: Error) -> String {

@@ -40,18 +40,19 @@ final class DictationCloudStartupTests: XCTestCase {
             await Transcriber.shared.preloadForDictation()
         }
 
-        let cases: [(engine: String, resumesCloud: Bool, path: String, english: Bool)]
+        let cases: [(engine: String, resumesCloud: Bool, finishesCloud: Bool, path: String, english: Bool)]
         if longFixture == nil {
-            cases = [("nemotron", false, fixturePath, false),
-                     ("soniox", false, fixturePath, false),
-                     ("soniox", true, fixturePath, false)]
+            cases = [("nemotron", false, false, fixturePath, false),
+                     ("soniox", false, false, fixturePath, false),
+                     ("soniox", true, false, fixturePath, false),
+                     ("soniox", false, true, fixturePath, false)]
         } else {
             let bilingual = environment["VOCARET_REALTIME_BILINGUAL_FIXTURE"].map {
-                [("nemotron", false, $0, true)]
+                [("nemotron", false, false, $0, true)]
             } ?? []
-            cases = [("nemotron", false, fixturePath, false)] + bilingual
+            cases = [("nemotron", false, false, fixturePath, false)] + bilingual
         }
-        for (mode, resumesCloud, path, english) in cases {
+        for (mode, resumesCloud, finishesCloud, path, english) in cases {
             let fixture = URL(fileURLWithPath: path)
             let reader = try MeetingAudioFileReader(url: fixture)
             var audio: [Float] = []
@@ -62,7 +63,8 @@ final class DictationCloudStartupTests: XCTestCase {
             await Transcriber.shared.selectEngine(mode)
             let selectionDuration = selecting.duration(to: .now)
             XCTAssertLessThan(selectionDuration, .milliseconds(300), "Switching should reuse the prepared model")
-            let session = SilentCloudSession()
+            let cloudFinal = finishesCloud ? "Complete Soniox result." : nil
+            let session = SilentCloudSession(finalText: cloudFinal)
             let microphone = StartupMicrophone()
             microphone.syntheticFile = fixture
             let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
@@ -121,18 +123,21 @@ final class DictationCloudStartupTests: XCTestCase {
             }
             let delivery = stopped.duration(to: .now)
             let text = try XCTUnwrap(delivered)
-            let expected = longFixture == nil
+            if let cloudFinal {
+                XCTAssertEqual(text, cloudFinal, "Keep a completed Soniox result even when the preview was local")
+            }
+            let expected = cloudFinal != nil ? [] : longFixture == nil
                 ? ["zítra", "schůzku", "dokument"]
                 : ["zítra", "dokument", "modrý maják"]
             for word in expected + (english ? ["project budget"] : []) {
                 XCTAssertTrue(text.localizedCaseInsensitiveContains(word), "Missing expected word: \(word)")
             }
             XCTAssertLessThan(delivery, resumesCloud ? .seconds(2) : .seconds(1))
-            if mode == "soniox" {
+            if mode == "soniox", !finishesCloud {
                 let closed = await session.closed
                 XCTAssertTrue(closed, "The cloud stream must be canceled on the stop deadline")
             }
-            print("[realtime-replay] recording_seconds=\(Double(audio.count) / 16_000) english=\(english) updates_after_10s=\(updatesAfterRollingWindow) engine=\(mode) resumes_cloud=\(resumesCloud) switch=\(selectionDuration) first_caption=\(captionTime) stop_to_delivery=\(delivery)")
+            print("[realtime-replay] recording_seconds=\(Double(audio.count) / 16_000) english=\(english) updates_after_10s=\(updatesAfterRollingWindow) engine=\(mode) resumes_cloud=\(resumesCloud) finishes_cloud=\(finishesCloud) switch=\(selectionDuration) first_caption=\(captionTime) stop_to_delivery=\(delivery)")
         }
     }
 
@@ -359,6 +364,8 @@ private actor SilentCloudSession: LiveTranscriptionSession {
     private var stopping: CheckedContinuation<String, Never>?
     private var onPartial: (@Sendable (String) async -> Void)?
     private var progress: Int?
+    private let finalText: String?
+    init(finalText: String? = nil) { self.finalText = finalText }
     func start(onPartial: @escaping @Sendable (String) async -> Void) async throws {
         self.onPartial = onPartial
     }
@@ -370,6 +377,10 @@ private actor SilentCloudSession: LiveTranscriptionSession {
     func append(_ samples: [Float]) async throws {}
     func finish() async throws -> String {
         if closed { return "" }
+        if let finalText {
+            try await Task.sleep(for: .milliseconds(70))
+            return finalText
+        }
         return await withCheckedContinuation { stopping = $0 }
     }
     func detectedLanguage() async -> String? { nil }

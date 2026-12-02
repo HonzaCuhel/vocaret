@@ -148,9 +148,9 @@ dictation stream uses 16 kHz, 16-bit mono PCM. Stalled
 dictation sends time out after 2 seconds when the local backup is ready. With a compatible batch
 Nemotron encoder already cached and **Keep the speech model loaded** enabled, the app keeps that
 model ready across engine switches. If cloud captions lag, the panel continues
-with local captions until Soniox catches up. If local captions are still active
-on release, Nemotron completes the dictation locally. Otherwise the ready
-backup takes over if Soniox has not delivered a final result within 1.2 seconds.
+with local captions until Soniox catches up. If a local caption is still active
+on release, Nemotron starts recovery while Soniox has 250 ms to return a final
+result. With a cloud caption and a ready backup, the deadline is 1.2 seconds.
 If the connection ends before the terminal message, Vocaret can still use
 fully committed Soniox text when the provider confirms coverage of all sent
 audio.
