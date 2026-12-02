@@ -4,6 +4,9 @@ import AppKit
 enum RecorderTranscriptPresentation {
     static let transcriptWidth: CGFloat = 392
     static let transcriptFont = NSFont.systemFont(ofSize: 14)
+    static let panelWidth: CGFloat = 448
+    static let captionWidth: CGFloat = panelWidth - 36
+    static let captionFont = NSFont.systemFont(ofSize: 17, weight: .medium)
 
     struct Presentation {
         let text: String
@@ -61,24 +64,20 @@ enum RecorderTranscriptPresentation {
 /// The measured suffix is rendered by TextKit too, so SwiftUI's multiline
 /// truncation cannot hide its newest words or substitute a tail ellipsis.
 struct RecorderTranscriptView: View {
-    let transcript: String
-    var width: CGFloat = RecorderTranscriptPresentation.transcriptWidth
-    var font: NSFont = RecorderTranscriptPresentation.transcriptFont
-    var lineLimit: Int = 3
-    var alignment: NSTextAlignment = .left
+    let presentation: RecorderTranscriptPresentation.Presentation
+    let revisedCharacters: Int
 
     var body: some View {
-        let presentation = RecorderTranscriptPresentation.presentation(transcript, width: width, font: font, lineLimit: lineLimit)
-        RecorderTranscriptTextView(text: presentation.text, font: font, alignment: alignment)
-            .frame(width: width, height: presentation.height)
+        RecorderTranscriptTextView(text: presentation.text, revisedCharacters: revisedCharacters)
+            .frame(width: RecorderTranscriptPresentation.captionWidth, height: presentation.height)
             .accessibilityLabel(L("Live transcript"))
+            .accessibilityValue(presentation.text)
     }
 }
 
 private struct RecorderTranscriptTextView: NSViewRepresentable {
     let text: String
-    let font: NSFont
-    let alignment: NSTextAlignment
+    let revisedCharacters: Int
 
     func makeNSView(context: Context) -> NSTextView {
         let storage = NSTextStorage()
@@ -100,11 +99,16 @@ private struct RecorderTranscriptTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSTextView, context: Context) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = alignment
-        view.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph,
-        ]))
+        let result = NSMutableAttributedString(string: text, attributes: [
+            .font: RecorderTranscriptPresentation.captionFont, .foregroundColor: NSColor.labelColor
+        ])
+        if revisedCharacters > 0 {
+            let suffix = String(text.suffix(revisedCharacters))
+            let length = suffix.utf16.count
+            result.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
+                range: NSRange(location: result.length - length, length: length))
+        }
+        view.textStorage?.setAttributedString(result)
     }
 }
 
@@ -117,7 +121,20 @@ public final class RecorderModel: ObservableObject {
     @Published public var phase: Phase = .hidden
     @Published public var statusText: String = ""
     @Published public var hintText: String = ""
-    @Published public var partialText: String = ""
+    @Published public var partialText: String = "" {
+        didSet {
+            let oldTail = String(oldValue.suffix(2_048))
+            let newTail = String(partialText.suffix(2_048))
+            let shared = newTail.commonPrefix(with: oldTail).count
+            revisedCharacters = min(36, newTail.count - shared)
+            caption = RecorderTranscriptPresentation.presentation(
+                newTail, width: RecorderTranscriptPresentation.captionWidth,
+                font: RecorderTranscriptPresentation.captionFont
+            )
+        }
+    }
+    private(set) var caption = RecorderTranscriptPresentation.Presentation(text: "", height: 0)
+    private(set) var revisedCharacters = 0
     @Published public var startedAt: Date?
     private var initialRecordingStatus: String?
     /// Read on every frame; nil when nothing is recording.
@@ -192,9 +209,11 @@ public struct RecorderPillView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
 
     private let barCount = 7
-    private let cornerRadius: CGFloat = 20
+    private let cornerRadius: CGFloat = 24
 
     public init(model: RecorderModel) { self.model = model }
 
@@ -207,7 +226,13 @@ public struct RecorderPillView: View {
         } else {
 #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
-                content.glassEffect(in: shape)
+                if contrast == .increased {
+                    content.glassEffect(in: shape)
+                } else {
+                    content.background(Color(nsColor: .windowBackgroundColor)
+                        .opacity(colorScheme == .dark ? 0.30 : 0.46), in: shape)
+                        .glassEffect(.clear, in: shape)
+                }
             } else {
                 materialBackground(shape)
             }
@@ -219,15 +244,15 @@ public struct RecorderPillView: View {
 
     private func materialBackground(_ shape: RoundedRectangle) -> some View {
         content
-            .background(.thinMaterial, in: shape)
+            .background(.ultraThinMaterial, in: shape)
             .overlay(shape.strokeBorder(.primary.opacity(0.12)))
             .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
-                indicator.frame(width: 38, height: 28)
+                indicator.frame(width: 38, height: 25)
                 Text(model.compactStatusText)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color(nsColor: .labelColor))
@@ -251,9 +276,12 @@ public struct RecorderPillView: View {
                     .accessibilityLabel(L("Cancel recording"))
                 }
             }
-            if !model.partialText.isEmpty {
-                RecorderTranscriptView(transcript: model.partialText, width: 388,
-                    font: .systemFont(ofSize: 15, weight: .medium), lineLimit: 3)
+            if !model.caption.text.isEmpty {
+                Rectangle().fill(Color(nsColor: .separatorColor))
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
+                RecorderTranscriptView(presentation: model.caption,
+                    revisedCharacters: model.phase == .recording && contrast != .increased ? model.revisedCharacters : 0)
             }
             if !model.hintText.isEmpty {
                 Text(model.hintText)
@@ -262,9 +290,9 @@ public struct RecorderPillView: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .frame(width: 420, alignment: .leading)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(width: RecorderTranscriptPresentation.panelWidth, alignment: .leading)
     }
 
     @ViewBuilder private var indicator: some View {

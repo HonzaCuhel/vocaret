@@ -120,7 +120,7 @@ public enum SpeechPause {
     /// Fast local recognition can refresh the caption while someone is
     /// speaking. Only start after a little more audio and new voiced frames.
     static func shouldPreview(on snapshot: RecordingActivitySnapshot, after previousCount: Int) -> Bool {
-        let minimumNewSamples = Int(snapshot.sampleRate * 1.5)
+        let minimumNewSamples = Int(snapshot.sampleRate * 0.5)
         guard snapshot.sampleCount - previousCount >= minimumNewSamples,
               let threshold = speechThreshold(peakEnergy: snapshot.peakEnergy) else { return false }
         let start = max(0, previousCount - snapshot.tailStartSample)

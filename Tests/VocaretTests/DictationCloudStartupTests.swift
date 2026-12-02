@@ -3,6 +3,104 @@ import XCTest
 
 @MainActor
 final class DictationCloudStartupTests: XCTestCase {
+    func testWarmNemotronShowsSpeechDuringCaptureAndCoversSlowCloud() async throws {
+        guard let fixturePath = ProcessInfo.processInfo.environment["VOCARET_REALTIME_FIXTURE"] else {
+            throw XCTSkip("Opt-in synthetic audio replay with the cached Nemotron model")
+        }
+        let settings = SettingsStore.shared
+        guard NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
+            throw XCTSkip("Requires a local model cache; no download")
+        }
+        let engine = settings.asrEngine
+        let language = settings.language
+        let restrictions = settings.autoLanguages
+        let keepModel = settings.keepModelLoaded
+        let keepHistory = settings.keepDictationHistory
+        let pause = settings.pauseMediaWhileRecording
+        defer {
+            settings.asrEngine = engine
+            settings.language = language
+            settings.autoLanguages = restrictions
+            settings.keepModelLoaded = keepModel
+            settings.keepDictationHistory = keepHistory
+            settings.pauseMediaWhileRecording = pause
+        }
+        settings.asrEngine = "nemotron"
+        settings.language = "auto"
+        settings.autoLanguages = []
+        settings.keepModelLoaded = true
+        settings.keepDictationHistory = false
+        settings.pauseMediaWhileRecording = false
+        await Transcriber.shared.preload()
+
+        let fixture = URL(fileURLWithPath: fixturePath)
+        let reader = try MeetingAudioFileReader(url: fixture)
+        var audio: [Float] = []
+        while let block = try reader.next() { audio += block }
+
+        for (mode, resumesCloud) in [("nemotron", false), ("soniox", false), ("soniox", true)] {
+            settings.asrEngine = mode
+            let selecting = ContinuousClock.now
+            await Transcriber.shared.selectEngine(mode)
+            let selectionDuration = selecting.duration(to: .now)
+            XCTAssertLessThan(selectionDuration, .milliseconds(300), "Switching should reuse the prepared model")
+            let session = SilentCloudSession()
+            let microphone = StartupMicrophone()
+            microphone.syntheticFile = fixture
+            let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
+                makeLiveSession: { _ in session }, loadSonioxKey: { "synthetic" })
+            CaptureState.isActive = false
+            var delivered: String?
+            controller.transcriptDestination = { { delivered = $0 } }
+            defer { controller.cancel(); HUD.shared.hide() }
+            controller.toggle()
+            let starting = ContinuousClock.now
+            while controller.state != .recording, starting.duration(to: .now) < .seconds(1) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(controller.state, .recording)
+
+            let began = ContinuousClock.now
+            var firstCaption: Duration?
+            for start in stride(from: 0, to: audio.count, by: 640) {
+                microphone.feed(Array(audio[start..<min(start + 640, audio.count)]))
+                try await Task.sleep(until: began.advanced(by: .seconds(Double(start + 640) / 16_000)), clock: .continuous)
+                if firstCaption == nil, !HUD.shared.model.partialText.isEmpty {
+                    firstCaption = began.duration(to: .now)
+                }
+            }
+            let captionTime = try XCTUnwrap(firstCaption)
+            XCTAssertLessThan(captionTime, .milliseconds(1_500))
+            if resumesCloud {
+                await session.publish("Stale cloud result", processed: 0)
+                XCTAssertNotEqual(HUD.shared.model.partialText, "Stale cloud result")
+                await session.publish("Current cloud result", processed: audio.count / 16)
+                XCTAssertEqual(HUD.shared.model.partialText, "Current cloud result")
+            }
+            let lastCaption = HUD.shared.model.partialText
+            let stopped = ContinuousClock.now
+            controller.toggle()
+            if resumesCloud {
+                await session.publish("Late result after stopping", processed: 0)
+                XCTAssertEqual(HUD.shared.model.partialText, lastCaption)
+            }
+            while delivered == nil, stopped.duration(to: .now) < .seconds(3) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let delivery = stopped.duration(to: .now)
+            let text = try XCTUnwrap(delivered)
+            for word in ["zítra", "schůzku", "dokument"] {
+                XCTAssertTrue(text.localizedCaseInsensitiveContains(word), "Missing expected word: \(word)")
+            }
+            XCTAssertLessThan(delivery, resumesCloud ? .seconds(2) : .seconds(1))
+            if mode == "soniox" {
+                let closed = await session.closed
+                XCTAssertTrue(closed, "The cloud stream must be canceled on the stop deadline")
+            }
+            print("[realtime-replay] engine=\(mode) resumes_cloud=\(resumesCloud) switch=\(selectionDuration) first_caption=\(captionTime) stop_to_delivery=\(delivery)")
+        }
+    }
+
     func testLiveSonioxWithSmallCallbacksAndDelayedConnection() async throws {
         guard let fixturePath = ProcessInfo.processInfo.environment["VOCARET_SYNTHETIC_DICTATION_AUDIO"] else {
             throw XCTSkip("Opt-in billable synthetic Czech dictation")
@@ -182,21 +280,61 @@ private final class StartupMicrophone: DictationMicrophone {
     var interruptDuringStart = false
     var running = false
     var url: URL?
+    var syntheticFile: URL?
+    private var captured: [Float] = []
+    private var activity = RecordingActivity(sampleRate: 16_000, maximumTailSeconds: 6)
     var level: Float { 0.1 }
     var onSamples: (@Sendable ([Float]) -> Void)?
     var onInterrupted: ((Error?) -> Void)?
     func startInMemory() throws { running = true }
     func startToFile(url: URL) throws {
         self.url = url
-        try Data([1, 2, 3]).write(to: url)
+        if let syntheticFile {
+            try FileManager.default.copyItem(at: syntheticFile, to: url)
+        } else {
+            try Data([1, 2, 3]).write(to: url)
+        }
         running = true
         if interruptDuringStart { onInterrupted?(AudioCaptureError.microphoneUnavailable) }
     }
-    func snapshot() -> [Float] { [] }
-    func activitySnapshot(tailSeconds: Double) -> RecordingActivitySnapshot {
-        .init(sampleCount: 16_000, sampleRate: 16_000, tail: [0.1], peakEnergy: 0.1)
+    func feed(_ samples: [Float]) {
+        captured += samples
+        activity.append(samples)
+        onSamples?(samples)
     }
-    func stop() -> [Float] { running = false; return [] }
+    func snapshot() -> [Float] { captured }
+    func activitySnapshot(tailSeconds: Double) -> RecordingActivitySnapshot {
+        captured.isEmpty ? .init(sampleCount: 16_000, sampleRate: 16_000, tail: [0.1], peakEnergy: 0.1)
+            : activity.snapshot(tailSeconds: tailSeconds)
+    }
+    func stop() -> [Float] { running = false; return url == nil ? captured : [] }
+}
+
+private actor SilentCloudSession: LiveTranscriptionSession {
+    private(set) var closed = false
+    private var stopping: CheckedContinuation<String, Never>?
+    private var onPartial: (@Sendable (String) async -> Void)?
+    private var progress: Int?
+    func start(onPartial: @escaping @Sendable (String) async -> Void) async throws {
+        self.onPartial = onPartial
+    }
+    func publish(_ text: String, processed: Int) async {
+        progress = processed
+        await onPartial?(text)
+    }
+    func processedAudioMilliseconds() async -> Int? { progress }
+    func append(_ samples: [Float]) async throws {}
+    func finish() async throws -> String {
+        if closed { return "" }
+        return await withCheckedContinuation { stopping = $0 }
+    }
+    func detectedLanguage() async -> String? { nil }
+    func cancel() async {
+        closed = true
+        onPartial = nil
+        stopping?.resume(returning: "")
+        stopping = nil
+    }
 }
 
 private actor RejectedStartupSession: LiveTranscriptionSession {
@@ -213,11 +351,17 @@ private actor DelayedStartupSession: LiveTranscriptionSession {
     private(set) var started = false
     private(set) var totalSamples = 0
     private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
     func start(onPartial: @escaping @Sendable (String) async -> Void) async throws {
         started = true
+        if opened { return }
         await withCheckedContinuation { continuation = $0 }
     }
-    func open() { continuation?.resume(); continuation = nil }
+    func open() {
+        opened = true
+        continuation?.resume()
+        continuation = nil
+    }
     func append(_ samples: [Float]) async throws { totalSamples += samples.count }
     func finish() async throws -> String { "Hello." }
     func detectedLanguage() async -> String? { "en" }

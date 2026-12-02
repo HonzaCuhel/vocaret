@@ -27,8 +27,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             MainWindowController.shared.show()
         }
 
-        // Preload only the selected local engine. Soniox uses no local ASR RAM,
-        // and opting out of a resident model defers loading until first use.
+        // Warm the selected local engine or a cached Soniox backup in the
+        // background. Never download a new local model solely for cloud mode.
+        Task { await Transcriber.shared.preloadCloudFallback() }
         Task { @MainActor in
             let settings = SettingsStore.shared
             let target = ModelLifecyclePolicy.preloadTarget(engine: settings.asrEngine)

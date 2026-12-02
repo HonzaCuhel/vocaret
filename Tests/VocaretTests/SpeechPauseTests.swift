@@ -68,9 +68,9 @@ final class SpeechPauseTests: XCTestCase {
 
     func testFastLocalPreviewRequiresNewSpeechButDoesNotWaitForAPause() {
         var activity = RecordingActivity(sampleRate: rate)
-        activity.append(speech(0.8))
+        activity.append(speech(0.2))
         XCTAssertFalse(SpeechPause.shouldPreview(on: activity.snapshot(tailSeconds: 1.5), after: 0))
-        activity.append(speech(0.9))
+        activity.append(speech(0.35))
         let first = activity.snapshot(tailSeconds: 1.5)
         XCTAssertTrue(SpeechPause.shouldPreview(on: first, after: 0))
         XCTAssertFalse(SpeechPause.shouldSpeculate(on: first, alreadySpeculatedCount: 0))

@@ -689,6 +689,7 @@ public enum SelfTest {
         HUD.shared.updatePartial("Zítra máme schůzku v devět hodin ráno.")
         check(!HUD.shared.model.partialText.isEmpty, "[hud] live partial transcript is visible")
         await renderPill(to: dir.appendingPathComponent("hud-recording.png"))
+        await renderPill(to: dir.appendingPathComponent("hud-light.png"), dark: false)
         let longTranscript = String(repeating: "Pokračuji v dlouhém diktování bez teček and keep speaking English ", count: 140)
         HUD.shared.updatePartial(longTranscript + "PRVNÍ ZKUŠEBNÍ KONEC")
         await renderPill(
@@ -717,20 +718,21 @@ public enum SelfTest {
         HUD.shared.beginPreparing(status: "Preparing meeting…", hint: "Esc cancels")
         HUD.shared.beginRecording(status: "Recording meeting", hint: "Press to finish", level: { 0.2 })
         HUD.shared.updatePartial("A new meeting caption.")
-        check(HUD.shared.panelSize.width <= 420, "[hud] meeting uses the same compact panel")
+        check(HUD.shared.panelSize.width <= RecorderTranscriptPresentation.panelWidth, "[hud] meeting uses the same compact panel")
         check(HUD.shared.model.partialText == "A new meeting caption.", "[hud] meeting caption stays visible")
         HUD.shared.hide()
     }
 
     @MainActor
-    private static func renderPill(to url: URL, expectedTail: String? = nil, followingTranscript: String? = nil) async {
+    private static func renderPill(to url: URL, expectedTail: String? = nil,
+                                   followingTranscript: String? = nil, dark: Bool = true) async {
         let view = NSHostingView(rootView: HUD.shared.makeContentView())
-        let size = NSSize(width: 420, height: max(86, view.fittingSize.height))
+        let size = NSSize(width: RecorderTranscriptPresentation.panelWidth, height: max(86, view.fittingSize.height))
         view.frame = NSRect(origin: .zero, size: size)
         view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 1).cgColor
+        view.layer?.backgroundColor = NSColor(calibratedWhite: dark ? 0.12 : 0.88, alpha: 1).cgColor
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = view
         window.orderBack(nil)
         view.layoutSubtreeIfNeeded()

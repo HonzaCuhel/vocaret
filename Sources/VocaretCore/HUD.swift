@@ -61,10 +61,6 @@ public final class HUD {
         layout()
     }
 
-    public func clearPartial() {
-        updatePartial("")
-    }
-
     public func flash(_ text: String, seconds: TimeInterval = 2.5) {
         model.endInteraction()
         model.levelProvider = nil
@@ -101,7 +97,7 @@ public final class HUD {
 
     private func build() {
         let panel = RecorderPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 86),
+            contentRect: NSRect(x: 0, y: 0, width: RecorderTranscriptPresentation.panelWidth, height: 86),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -129,11 +125,12 @@ public final class HUD {
     private func layout() {
         guard let panel,
               let screenFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
-        let transcriptHeight = RecorderTranscriptPresentation.presentation(model.partialText, width: 388,
-            font: .systemFont(ofSize: 15, weight: .medium), lineLimit: 3).height
-        let size = NSSize(width: min(420, screenFrame.width), height: max(86, min(176, transcriptHeight + 86)))
+        let width = min(RecorderTranscriptPresentation.panelWidth, screenFrame.width)
+        let height = model.caption.text.isEmpty ? 86 : min(176, model.caption.height + 96)
+        let size = NSSize(width: width, height: height)
         let origin = NSPoint(x: screenFrame.midX - size.width / 2, y: screenFrame.minY + 54)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        let frame = NSRect(origin: origin, size: size)
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
     }
 }
 

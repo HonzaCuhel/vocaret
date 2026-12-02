@@ -141,15 +141,20 @@ Use **All supported languages** to remove a saved restriction. If the live
 connection fails, the panel reports it while microphone recording continues;
 the retained audio is transcribed locally after you release the shortcut.
 Dictation starts as soon as the microphone is ready, while Soniox connects in
-parallel. Up to 12 seconds of audio are buffered in 100 ms packets. The cloud
-connection has a 5-second startup deadline. Stalled audio sends time out after
-10 seconds and finalization after 5 seconds.
+parallel. Up to 12 seconds of audio are buffered in 100 ms packets. Stalled
+dictation sends time out after 2 seconds when the local backup is ready. With a compatible Nemotron model
+already cached and **Keep the speech model loaded** enabled, the app keeps that
+model ready across engine switches. If cloud captions lag, the panel continues
+with local captions until Soniox catches up. If local captions are still active
+on release, Nemotron completes the dictation locally. Otherwise the ready
+backup takes over if Soniox has not delivered a final result within 1.2 seconds.
 
 ### Floating panel
 
 The dictation shortcut opens a compact, non-activating recorder. The microphone
-drives the waveform, and Nemotron refreshes a rolling caption while you speak.
-On macOS 26 the panel uses Liquid Glass. It shows processing while recognition
+drives the waveform, and the larger rolling caption shows what the engine hears
+while you speak, including revisions to recent words and punctuation.
+On macOS 26 the panel uses clear Liquid Glass. It shows processing while recognition
 finishes and closes when text is inserted or copied. Escape or the close button
 cancels recording. Meeting captions stay compact in the floating panel, with the
 full feed in the desktop Meetings view. Coach is available in the desktop window.

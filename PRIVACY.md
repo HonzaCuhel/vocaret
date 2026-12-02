@@ -21,7 +21,9 @@ Cloud dictation stores a recovery WAV in a unique mode-0700 temporary directory
 instead of retaining all audio in RAM. It is removed after completion,
 cancellation or orderly termination; a crash can leave a temporary file until
 system cleanup. Local fallback reads this WAV incrementally; a cloud failure
-does not upload it elsewhere. Soniox documents no storage for
+does not upload it elsewhere. If a compatible Nemotron model is already
+cached, it can also show local captions while a Soniox connection is slow.
+This preview stays on the Mac. Soniox documents no storage for
 real-time requests unless storage is explicitly enabled (Vocaret does not enable
 it) and separate [EU data residency](https://soniox.com/docs/data-residency).
 Review [Soniox security and privacy](https://soniox.com/docs/security-and-privacy)

@@ -135,6 +135,7 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
     let errorType: String?
     let errorMessage: String?
     let requestID: String?
+    let processedAudioMS: Int?
 
     private enum CodingKeys: String, CodingKey {
         case tokens
@@ -143,6 +144,7 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
         case errorType = "error_type"
         case errorMessage = "error_message"
         case requestID = "request_id"
+        case processedAudioMS = "total_audio_proc_ms"
     }
 
     init(from decoder: Decoder) throws {
@@ -153,6 +155,7 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
         errorType = try container.decodeIfPresent(String.self, forKey: .errorType)
         errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
         requestID = try container.decodeIfPresent(String.self, forKey: .requestID)
+        processedAudioMS = try container.decodeIfPresent(Int.self, forKey: .processedAudioMS)
     }
 }
 

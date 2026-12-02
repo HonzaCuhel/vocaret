@@ -22,7 +22,7 @@ enum SonioxTranscriberError: Error, Equatable, LocalizedError, Sendable {
         case .finalizationTimedOut:
             return "Soniox did not finish the transcript in time."
         case .prematureClosure:
-            return "Soniox ended the stream before manual finalization completed."
+            return "Soniox ended the stream before transcription completed."
         case .cancelled:
             return "Live transcription was cancelled."
         }
@@ -69,6 +69,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     private let transport: any SonioxTransport
     private let writer: OrderedSonioxWriter
     private let startTimeout: Duration
+    private let audioSendTimeout: Duration
+    private let endStreamOnFinish: Bool
     private let finalizationTimeout: Duration
     private let sleep: SonioxSleep
 
@@ -78,16 +80,20 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     private var onPartial: (@Sendable (String) async -> Void)?
     private var onDiarizedSegments: (@Sendable ([SonioxDiarizedSegment]) async -> Void)?
     private var lastPublishedPartial = ""
+    private var processedAudioMS: Int?
     private var lastPublishedDiarization: [SonioxDiarizedSegment] = []
     private var receiveTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var finishContinuation: CheckedContinuation<String, Error>?
     private var terminalResult: Result<String, SonioxTranscriberError>?
+    private var closingTask: Task<Void, Never>?
 
     init(
         configuration: SonioxConfiguration,
         transport: any SonioxTransport = URLSessionSonioxTransport(),
         startTimeout: Duration = .seconds(15),
+        audioSendTimeout: Duration = .seconds(10),
+        endStreamOnFinish: Bool = false,
         finalizationTimeout: Duration = .seconds(5),
         sleep: @escaping SonioxSleep = { duration in
             try await ContinuousClock().sleep(for: duration)
@@ -97,6 +103,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         self.transport = transport
         writer = OrderedSonioxWriter(transport: transport)
         self.startTimeout = startTimeout
+        self.audioSendTimeout = audioSendTimeout
+        self.endStreamOnFinish = endStreamOnFinish
         self.finalizationTimeout = finalizationTimeout
         self.sleep = sleep
     }
@@ -177,8 +185,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         // A stalled send otherwise prevents the feed from draining on release,
         // before finish() can even start its own deadline. Close the transport
         // to unblock the send and let retained microphone audio recover locally.
-        let deadline = Task { [weak self, sleep] in
-            do { try await sleep(.seconds(10)) } catch { return }
+        let deadline = Task { [weak self, sleep, audioSendTimeout] in
+            do { try await sleep(audioSendTimeout) } catch { return }
             guard !Task.isCancelled else { return }
             await self?.audioSendDidTimeOut()
         }
@@ -202,6 +210,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         }
     }
 
+    func processedAudioMilliseconds() async -> Int? { processedAudioMS }
+
     func detectedLanguage() -> String? {
         accumulator.detectedLanguage
     }
@@ -216,7 +226,10 @@ actor SonioxTranscriber: LiveTranscriptionSession {
 
     private func finishWhileActive() async throws -> String {
         guard state == .running else {
-            if let terminalResult { return try terminalResult.get() }
+            if let terminalResult {
+                await closingTask?.value
+                return try terminalResult.get()
+            }
             throw SonioxTranscriberError.invalidState
         }
         state = .finishing
@@ -235,10 +248,17 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         }
 
         do {
-            try await writer.send(.binary(Data(count: 3_200 * MemoryLayout<Float>.size)))
-            try await writer.send(.text(#"{"type":"finalize"}"#))
+            if endStreamOnFinish {
+                try await writer.send(.text(""))
+            } else {
+                try await writer.send(.binary(Data(count: 3_200 * MemoryLayout<Float>.size)))
+                try await writer.send(.text(#"{"type":"finalize"}"#))
+            }
         } catch {
-            if let terminalResult { return try terminalResult.get() }
+            if let terminalResult {
+                await closingTask?.value
+                return try terminalResult.get()
+            }
             let mapped: SonioxTranscriberError = Task.isCancelled || error is CancellationError
                 ? .cancelled
                 : .transport(error.localizedDescription)
@@ -246,7 +266,10 @@ actor SonioxTranscriber: LiveTranscriptionSession {
             throw mapped
         }
 
-        if let terminalResult { return try terminalResult.get() }
+        if let terminalResult {
+            await closingTask?.value
+            return try terminalResult.get()
+        }
 
         return try await withCheckedThrowingContinuation { continuation in
             finishContinuation = continuation
@@ -254,7 +277,6 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     }
 
     func cancel() async {
-        guard terminalResult == nil else { return }
         await complete(.failure(.cancelled))
     }
 
@@ -287,10 +309,12 @@ actor SonioxTranscriber: LiveTranscriptionSession {
                 return
             }
 
+            processedAudioMS = response.processedAudioMS ?? processedAudioMS
             let update = accumulator.consume(response)
-            // A marker only acknowledges our stop request while finishing.
+            // Acknowledgments only complete a stream after our own stop.
             // Capture this before callbacks, which can reenter the actor.
-            let shouldComplete = update.didFinalize && state == .finishing
+            let acknowledged = endStreamOnFinish ? response.finished : update.didFinalize
+            let shouldComplete = acknowledged && state == .finishing
             if configuration.enableSpeakerDiarization {
                 diarization.consume(response)
                 let segments = diarization.visibleSegments
@@ -332,7 +356,10 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     }
 
     private func complete(_ result: Result<String, SonioxTranscriberError>) async {
-        guard terminalResult == nil else { return }
+        guard terminalResult == nil else {
+            await closingTask?.value
+            return
+        }
         terminalResult = result
         state = .terminal
         timeoutTask?.cancel()
@@ -341,8 +368,13 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         receiveTask = nil
         onPartial = nil
         onDiarizedSegments = nil
-        await writer.cancel()
-        await transport.close()
+        let closing = Task { [writer, transport] in
+            await writer.cancel()
+            await transport.close()
+        }
+        closingTask = closing
+        await closing.value
+        closingTask = nil
 
         if let continuation = finishContinuation {
             finishContinuation = nil

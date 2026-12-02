@@ -40,7 +40,7 @@ final class InstantRecorderTests: XCTestCase {
         hud.beginRecording(status: "Recording meeting", hint: "Stop", level: { 0 })
         hud.updatePartial(String(repeating: "Latest meeting caption ", count: 500))
         XCTAssertLessThanOrEqual(hud.panelSize.height, 176)
-        XCTAssertEqual(hud.panelSize.width, 420)
+        XCTAssertEqual(hud.panelSize.width, RecorderTranscriptPresentation.panelWidth)
 
         hud.hide()
         hud.beginDictation(status: "Preparing microphone", hint: "Esc")

@@ -103,6 +103,20 @@ final class SonioxTranscriberTests: XCTestCase {
         XCTAssertEqual(partials.values.last, expected + tail)
     }
 
+    func testEndingDictationCommitsLastWordsFromFinishedResponse() async throws {
+        let transport = FakeSonioxTransport(afterFinalize: [
+            Data(#"{"tokens":[{"text":"Last words.","is_final":true}],"finished":true}"#.utf8),
+        ])
+        let subject = SonioxTranscriber(configuration: configuration, transport: transport,
+                                         endStreamOnFinish: true)
+        try await subject.start(onPartial: { _ in })
+        try await subject.append([0.25, -0.25])
+        let text = try await subject.finish()
+        XCTAssertEqual(text, "Last words.")
+        let kinds = await transport.frameKinds()
+        XCTAssertEqual(kinds, [.configuration, .audio, .finalize])
+    }
+
     func testFinishSendsSilenceThenFinalizeAndWaitsForFin() async throws {
         let transport = FakeSonioxTransport(afterFinalize: [
             response(tokens: [("Ahoj", true)]),
@@ -451,7 +465,7 @@ private actor FakeSonioxTransport: SonioxTransport {
 
     func send(_ frame: SonioxOutboundFrame) async throws {
         switch frame {
-        case .text(let text) where text == #"{"type":"finalize"}"#:
+        case .text(let text) where text.isEmpty || text == #"{"type":"finalize"}"#:
             frames.append(Frame(kind: .finalize, data: Data(text.utf8)))
             didFinalize = true
             let waiters = finalizeContinuations

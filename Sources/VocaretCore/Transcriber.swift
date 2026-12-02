@@ -66,6 +66,23 @@ public actor Transcriber {
         return NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages)
     }
 
+    private var cachedCloudFallbackLanguage: NemotronUnifiedLanguage? {
+        guard let language = nemotronLanguage,
+              NemotronEngine.hasCachedModel(in: SettingsStore.shared.modelsDir) else { return nil }
+        return language
+    }
+
+    func cloudFallbackIsReady() async -> Bool {
+        guard let language = nemotronLanguage else { return false }
+        return await NemotronEngine.shared.isReady(language: language)
+    }
+
+    func preloadCloudFallback() async {
+        guard SettingsStore.shared.asrEngine == "soniox", SettingsStore.shared.keepModelLoaded,
+              let language = cachedCloudFallbackLanguage else { return }
+        await NemotronEngine.shared.prepare(language: language)
+    }
+
     private func prepare(engine: String) async {
         switch ModelLifecyclePolicy.preloadTarget(engine: engine) {
         case .none: return
@@ -89,7 +106,7 @@ public actor Transcriber {
     func endMeeting() async {
         activeMeetings = max(0, activeMeetings - 1)
         guard activeMeetings == 0 else { return }
-        if SettingsStore.shared.asrEngine == "soniox" { await unload() }
+        if SettingsStore.shared.asrEngine == "soniox" { await unload(keepingNemotron: SettingsStore.shared.keepModelLoaded) }
         else { scheduleUnloadIfConfigured() }
     }
 
@@ -101,7 +118,9 @@ public actor Transcriber {
         return try await transcribeChunk(decoder, samples, offset: offset)
     }
 
-    public func unload() async {
+    public func unload() async { await unload(keepingNemotron: false) }
+
+    private func unload(keepingNemotron: Bool) async {
         modelGeneration &+= 1
         loadTask?.cancel()
         loadTask = nil
@@ -110,20 +129,24 @@ public actor Transcriber {
         whisper = nil
         _lastLanguage = nil
         await ParakeetEngine.shared.unload()
-        await NemotronEngine.shared.unload()
+        if !keepingNemotron { await NemotronEngine.shared.unload() }
         Log.info("Whisper model unloaded")
     }
 
-    /// Drop the inactive engine before loading the newly selected local one.
-    /// Soniox deliberately stops after unloading so cloud mode consumes no
-    /// local ASR model RAM.
+    /// Keep the same Nemotron instance across local/cloud switches. In cloud
+    /// mode only a model already on disk is eligible for preloading.
     public func selectEngine(_ engine: String) async {
-        await unload()
-        guard ModelLifecyclePolicy.shouldApplySelection(
-            requestedEngine: engine,
-            currentEngine: SettingsStore.shared.asrEngine
-        ) else { return }
-        await prepare(engine: engine)
+        let settings = SettingsStore.shared
+        guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine)
+        else { return }
+        let keepNemotron = ModelLifecyclePolicy.keepsNemotronWarm(engine: engine,
+            compatibleLanguage: nemotronLanguage != nil, cached: cachedCloudFallbackLanguage != nil,
+            keepLoaded: settings.keepModelLoaded)
+        await unload(keepingNemotron: keepNemotron)
+        guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine),
+              settings.keepModelLoaded else { return }
+        if engine == "soniox" { await preloadCloudFallback() }
+        else { await prepare(engine: engine) }
     }
 
     private enum Decoder {
@@ -144,12 +167,16 @@ public actor Transcriber {
     /// decode so latency stays minimal; longer ones are chunked at silences
     /// like meeting audio so each utterance keeps its own language.
     public func transcribe(samples: [Float]) async throws -> String {
+        try await transcribe(samples: samples, engine: SettingsStore.shared.asrEngine)
+    }
+
+    func transcribe(samples: [Float], engine: String) async throws -> String {
         // Whisper hallucinates on near-empty audio; skip clips under 0.3 s.
         guard samples.count > Int(MicRecorder.whisperSampleRate * 0.3) else { return "" }
         await acquireDecode()
         defer { releaseDecode() }
         try Task.checkCancellation()
-        let decoder = try await decoder(for: SettingsStore.shared.asrEngine)
+        let decoder = try await decoder(for: engine)
         defer { scheduleUnloadIfConfigured() }
 
         let windowSamples = Int(MicRecorder.whisperSampleRate * 30)
@@ -164,14 +191,15 @@ public actor Transcriber {
         return segments.map(\.text).joined(separator: " ")
     }
 
-    /// Soniox fallback is intentionally transient: return both text and the
-    /// detected language, then release the local model even when the user's
-    /// normal preference is to keep local engines warm.
-    func transcribeCloudFallback(samples: [Float]) async throws -> (text: String, language: String?) {
+    /// Reuse the cached Nemotron when its language is compatible. Release
+    /// transient Whisper fallback and honor the resident model preference.
+    func transcribeCloudFallback(samples: [Float]) async throws -> (text: String, language: String?, model: String) {
         let fallbackGeneration = modelGeneration
         do {
-            let text = try await transcribe(samples: samples)
-            let output = (text: text, language: _lastLanguage)
+            let engine = cachedCloudFallbackLanguage == nil ? "whisper" : "nemotron"
+            let text = try await transcribe(samples: samples, engine: engine)
+            let model = engine == "nemotron" ? NemotronEngine.modelLabel : SettingsStore.shared.whisperModel
+            let output = (text: text, language: _lastLanguage, model: model)
             await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
             return output
         } catch {
@@ -180,11 +208,13 @@ public actor Transcriber {
         }
     }
 
-    func transcribeCloudFallback(fileURL: URL) async throws -> (text: String, language: String?) {
+    func transcribeCloudFallback(fileURL: URL) async throws -> (text: String, language: String?, model: String) {
         let fallbackGeneration = modelGeneration
         do {
-            let segments = try await transcribeMeetingFile(fileURL: fileURL, engine: "whisper")
-            let output = (text: segments.map(\.text).joined(separator: " "), language: _lastLanguage)
+            let engine = cachedCloudFallbackLanguage == nil ? "whisper" : "nemotron"
+            let segments = try await transcribeMeetingFile(fileURL: fileURL, engine: engine)
+            let model = engine == "nemotron" ? NemotronEngine.modelLabel : SettingsStore.shared.whisperModel
+            let output = (text: segments.map(\.text).joined(separator: " "), language: _lastLanguage, model: model)
             await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
             return output
         } catch {
@@ -199,7 +229,7 @@ public actor Transcriber {
             currentGeneration: modelGeneration,
             currentEngine: SettingsStore.shared.asrEngine
         ) else { return }
-        await unload()
+        await unload(keepingNemotron: SettingsStore.shared.keepModelLoaded)
     }
 
     /// Meeting path: audio file in, timestamped segments out. Always chunked

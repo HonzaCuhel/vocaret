@@ -75,6 +75,9 @@ public final class DictationController {
     /// finish() can check that nothing was said afterwards before trusting it.
     private var speculative: (sampleCount: Int, coversRecording: Bool, task: Task<String, Error>)?
     private var previewInProgress = false
+    private var captureStarted = ContinuousClock.now
+    private var cloudPartialAt = ContinuousClock.now
+    private var showsLocalPreview = false
     private var speechWatcher: Task<Void, Never>?
     private var liveAudioBuffer: LiveAudioChunkBuffer?
     private var liveAudioTask: Task<CloudTranscript, Error>?
@@ -86,14 +89,14 @@ public final class DictationController {
     private var recordingEngine = "whisper"
     private var recoveryRecording: DictationRecoveryRecording?
     private var finishingRecoveryRecording: DictationRecoveryRecording?
-    private let makeLiveSession: (SonioxConfiguration) -> any LiveTranscriptionSession
+    private let makeLiveSession: ((SonioxConfiguration) -> any LiveTranscriptionSession)?
     private let loadSonioxKey: () async throws -> String?
 
 
     public init() {
-        recorder = MicRecorder()
+        recorder = MicRecorder(activityTailSeconds: 6)
         requestMicrophone = { await Permissions.requestMicrophone() }
-        makeLiveSession = { SonioxTranscriber(configuration: $0, startTimeout: .seconds(5)) }
+        makeLiveSession = nil
         loadSonioxKey = { try await AsyncAPIKeyAccess.shared.load(.soniox) }
     }
 
@@ -235,6 +238,9 @@ public final class DictationController {
             }
             guard state == .idle else { return }
             recordingEngine = SettingsStore.shared.asrEngine
+            captureStarted = .now
+            cloudPartialAt = captureStarted
+            showsLocalPreview = false
             recorder.onInterrupted = { [weak self] error in
                 guard let self, self.startupGeneration == owner else { return }
                 self.handleInterruption(error)
@@ -271,7 +277,7 @@ public final class DictationController {
             Log.info("Dictation microphone ready in \(captureStart.duration(to: .now))")
             SoundPlayer.play(.start)
             state = .recording
-            if recordingEngine != "soniox" { startSpeechWatcher() }
+            startSpeechWatcher()
             if SettingsStore.shared.pushToTalk {
                 let settings = SettingsStore.shared
                 HotkeyManager.shared.beginReleaseWatch(
@@ -326,21 +332,37 @@ public final class DictationController {
             let explicitHints = settings.language == "auto" ? settings.autoLanguages : [settings.language]
             let hints = explicitHints.isEmpty
                 ? SonioxConfiguration.preferredLanguageHints(Locale.preferredLanguages) : explicitHints
-            let session = makeLiveSession(SonioxConfiguration(
+            let configuration = SonioxConfiguration(
                 apiKey: apiKey,
                 region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
                 languageHints: hints,
                 terms: Self.sonioxTerms(from: Vocabulary.shared.terms),
                 languageHintsStrict: !explicitHints.isEmpty
-            ))
+            )
+            let session: any LiveTranscriptionSession
+            if let makeLiveSession { session = makeLiveSession(configuration) }
+            else {
+                let backupReady = await Transcriber.shared.cloudFallbackIsReady()
+                session = SonioxTranscriber(configuration: configuration, transport: NetworkSonioxTransport(),
+                    startTimeout: .seconds(5), audioSendTimeout: backupReady ? .seconds(2) : .seconds(10),
+                    endStreamOnFinish: true)
+            }
             return try await withTaskCancellationHandler {
                 do {
                     let connectionStart = ContinuousClock.now
-                    try await session.start { [weak self] partial in
+                    try await session.start { [weak self, weak session] partial in
+                        let processed = await session?.processedAudioMilliseconds()
                         await MainActor.run { [weak self] in
                             guard let self, self.startupGeneration == owner,
-                                  self.state != .idle else { return }
-                            HUD.shared.updatePartial(partial)
+                                  self.state == .recording else { return }
+                            if self.showsLocalPreview {
+                                let activity = self.recorder.activitySnapshot(tailSeconds: 0)
+                                let captured = Int(Double(activity.sampleCount) / activity.sampleRate * 1_000)
+                                guard let processed, captured - processed <= 400 else { return }
+                                self.showsLocalPreview = false
+                            }
+                            self.cloudPartialAt = .now
+                            self.publishCaption(partial, source: "Soniox")
                         }
                     }
                     Log.info("Soniox dictation connection ready in \(connectionStart.duration(to: .now))")
@@ -409,36 +431,55 @@ public final class DictationController {
         return result
     }
 
-    /// Decode early after a speech pause. Nemotron can also refresh the
-    /// rolling caption during continuous speech, with one bounded decode at a time.
+    /// Preview in short windows and leave the authoritative full recording
+    /// intact. In cloud mode, use local captions only if Soniox falls behind.
     private func startSpeechWatcher() {
+        let engine = recordingEngine
         let settings = SettingsStore.shared
-        let continuous = recordingEngine == "nemotron"
-            && NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil
+        let continuous = engine == "soniox" || (engine == "nemotron"
+            && NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil)
         speechWatcher?.cancel()
         speechWatcher = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .milliseconds(80))
                 guard let self, !Task.isCancelled else { return }
-                self.updateLocalPreview(continuous: continuous)
+                await self.updateLocalPreview(engine: engine, continuous: continuous)
             }
         }
     }
 
-    private func updateLocalPreview(continuous: Bool) {
+    private func updateLocalPreview(engine: String, continuous: Bool) async {
         guard state == .recording, !previewInProgress else { return }
+        let cloud = engine == "soniox"
+        if cloud, !showsLocalPreview, cloudPartialAt.duration(to: .now) < .milliseconds(700) { return }
+
         let activity = recorder.activitySnapshot()
         let previousCount = speculative?.sampleCount ?? 0
-        let paused = SpeechPause.shouldSpeculate(on: activity, alreadySpeculatedCount: previousCount)
+        let paused = !cloud && SpeechPause.shouldSpeculate(on: activity, alreadySpeculatedCount: previousCount)
         guard paused || (continuous && SpeechPause.shouldPreview(on: activity, after: previousCount)) else { return }
-
-        let limit = Int(activity.sampleRate * 10)
-        let snapshot = recorder.snapshot()
-        let samples = continuous && snapshot.count > limit ? Array(snapshot.suffix(limit)) : snapshot
-        let count = snapshot.count
         let owner = startupGeneration
+        if cloud {
+            guard await Transcriber.shared.cloudFallbackIsReady(), !Task.isCancelled,
+                  state == .recording, startupGeneration == owner,
+                  showsLocalPreview || cloudPartialAt.duration(to: .now) >= .milliseconds(700) else { return }
+        }
+
+        let count: Int
+        let samples: [Float]
+        if cloud {
+            let recent = recorder.activitySnapshot(tailSeconds: 6)
+            count = recent.sampleCount
+            samples = recent.tail
+        } else {
+            let snapshot = recorder.snapshot()
+            count = snapshot.count
+            let limit = Int(activity.sampleRate * 10)
+            samples = continuous && count > limit ? Array(snapshot.suffix(limit)) : snapshot
+        }
+
+        let decodeEngine = cloud ? "nemotron" : engine
         let task = Task.detached(priority: .userInitiated) {
-            let text = try await Transcriber.shared.transcribe(samples: samples)
+            let text = try await Transcriber.shared.transcribe(samples: samples, engine: decodeEngine)
             try Task.checkCancellation()
             return text
         }
@@ -449,8 +490,20 @@ public final class DictationController {
             guard let self, self.startupGeneration == owner, self.state == .recording,
                   self.speculative?.sampleCount == count else { return }
             self.previewInProgress = false
-            if let text, !text.isEmpty { HUD.shared.updatePartial(text) }
+            guard let text, !text.isEmpty else { return }
+            if cloud {
+                guard self.showsLocalPreview || self.cloudPartialAt.duration(to: .now) >= .milliseconds(700) else { return }
+                self.showsLocalPreview = true
+            }
+            self.publishCaption(text, source: decodeEngine)
         }
+    }
+
+    private func publishCaption(_ text: String, source: String) {
+        if HUD.shared.model.partialText.isEmpty, !text.isEmpty {
+            Log.info("First dictation caption from \(source) in \(captureStarted.duration(to: .now))")
+        }
+        HUD.shared.updatePartial(text)
     }
 
     private func cancelSpeculation() {
@@ -492,12 +545,14 @@ public final class DictationController {
         liveAudioBuffer?.finish()
         liveAudioBuffer = nil
         let audioTaskBeingFinalized = liveAudioTask
+        let localPreviewWasActive = showsLocalPreview
         liveAudioTask = nil
         finishingLiveAudioTask = audioTaskBeingFinalized
 
         MediaPauser.shared.resumeIfPaused()
         let recordingSeconds = Double(activity.sampleCount) / MicRecorder.whisperSampleRate
         let transcriptionStarted = Date()
+        let stoppedAt = ContinuousClock.now
         let engine = recordingEngine
         SoundPlayer.play(.stop)
         state = .transcribing
@@ -518,6 +573,13 @@ public final class DictationController {
                 var cloudLanguage: String?
                 var cloudFailure: String?
                 if let audioTaskBeingFinalized {
+                    let fallbackReady = await Transcriber.shared.cloudFallbackIsReady()
+                    if fallbackReady && localPreviewWasActive { audioTaskBeingFinalized.cancel() }
+                    let deadline = fallbackReady && !localPreviewWasActive ? Task {
+                        do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
+                        audioTaskBeingFinalized.cancel()
+                    } : nil
+                    defer { deadline?.cancel() }
                     do {
                         let result = try await audioTaskBeingFinalized.value
                         cloudText = result.text
@@ -525,7 +587,11 @@ public final class DictationController {
                         if result.text.isEmpty { cloudFailure = "No text returned" }
                     } catch {
                         try Task.checkCancellation()
-                        cloudFailure = Self.cloudFailureSummary(error)
+                        if audioTaskBeingFinalized.isCancelled {
+                            cloudFailure = localPreviewWasActive ? "Soniox fell behind live audio" : "Soniox stop deadline exceeded"
+                        } else {
+                            cloudFailure = Self.cloudFailureSummary(error)
+                        }
                     }
                 }
                 try Task.checkCancellation()
@@ -553,11 +619,10 @@ public final class DictationController {
                 case .transcribeLocally:
                     if let cloudFailure {
                         Log.warn("Soniox unavailable; using retained local audio (\(cloudFailure))")
-                        HUD.shared.clearPartial()
                         HUD.shared.update(L("Cloud unavailable · Local fallback"))
                     }
                     if engine == "soniox" {
-                        let fallback: (text: String, language: String?)
+                        let fallback: (text: String, language: String?, model: String)
                         if let recovery {
                             fallback = try await Transcriber.shared.transcribeCloudFallback(fileURL: recovery.url)
                         } else {
@@ -565,14 +630,16 @@ public final class DictationController {
                         }
                         text = fallback.text
                         transcriptLanguage = fallback.language
+                        modelLabel = fallback.model
                     } else if let headStart {
                         text = try await headStart.value
                         transcriptLanguage = await Transcriber.shared.lastLanguage
+                        modelLabel = Self.localModelLabel(for: engine)
                     } else {
-                        text = try await Transcriber.shared.transcribe(samples: samples)
+                        text = try await Transcriber.shared.transcribe(samples: samples, engine: engine)
                         transcriptLanguage = await Transcriber.shared.lastLanguage
+                        modelLabel = Self.localModelLabel(for: engine)
                     }
-                    modelLabel = Self.localModelLabel(for: engine)
                 case .noTranscript:
                     text = ""
                     modelLabel = engine == "soniox" ? "Soniox \(SonioxConfiguration.model)" : Self.localModelLabel(for: engine)
@@ -608,6 +675,7 @@ public final class DictationController {
                     }
                 )
                 try Task.checkCancellation()
+                Log.info("Dictation delivered in \(stoppedAt.duration(to: .now)) after stop")
                 HUD.shared.hide()
             } catch is CancellationError {
                 // cancel() already updated the HUD/state.

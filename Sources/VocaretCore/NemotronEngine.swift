@@ -22,6 +22,16 @@ actor NemotronEngine {
         }
     }
 
+    static func hasCachedModel(in modelsDirectory: URL) -> Bool {
+        let directory = modelsDirectory.appendingPathComponent("nemotron-labs-unified-asr/coreml")
+        return [
+            "nemotron_unified_encoder_int8.mlmodelc/model.mil",
+            "nemotron_unified_decoder.mlmodelc/model.mil",
+            "nemotron_unified_joint_decision_single_step.mlmodelc/model.mil",
+            "vocab.json"
+        ].allSatisfy { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }
+    }
+
     func isReady(language: NemotronUnifiedLanguage) -> Bool {
         manager != nil && loadedLanguage == language
     }
