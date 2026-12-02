@@ -345,7 +345,7 @@ public final class DictationController {
                 let backupReady = await Transcriber.shared.cloudFallbackIsReady()
                 session = SonioxTranscriber(configuration: configuration, transport: NetworkSonioxTransport(),
                     startTimeout: .seconds(5), audioSendTimeout: backupReady ? .seconds(2) : .seconds(10),
-                    endStreamOnFinish: true)
+                    endStreamOnFinish: true, finalizationTimeout: backupReady ? .milliseconds(900) : .seconds(5))
             }
             return try await withTaskCancellationHandler {
                 do {
@@ -373,8 +373,19 @@ public final class DictationController {
                     }
                     try Task.checkCancellation()
                     try Self.checkLiveAudioBuffer(buffer)
-                    let text = try await session.finish().trimmingCharacters(in: .whitespacesAndNewlines)
-                    return CloudTranscript(text: text, language: await session.detectedLanguage())
+                    let text: String
+                    do {
+                        text = try await session.finish()
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        try Task.checkCancellation()
+                        guard let confirmed = await session.confirmedTranscript() else { throw error }
+                        try Task.checkCancellation()
+                        text = confirmed
+                    }
+                    return CloudTranscript(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                        language: await session.detectedLanguage())
                 } catch {
                     await session.cancel()
                     throw error

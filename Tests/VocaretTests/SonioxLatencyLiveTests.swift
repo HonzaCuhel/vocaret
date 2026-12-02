@@ -98,7 +98,7 @@ private actor ComparisonSonioxTransport: SonioxTransport {
     let model: String
     private let base = URLSessionSonioxTransport()
     init(model: String) { self.model = model }
-    func connect(to url: URL) async throws { try await base.connect(to: url) }
+    func connect(to url: URL, apiKey: String) async throws { try await base.connect(to: url, apiKey: apiKey) }
     func send(_ frame: SonioxOutboundFrame) async throws {
         if case .text(let text) = frame,
            var config = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],

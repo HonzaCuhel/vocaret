@@ -91,7 +91,7 @@ private actor ReplaySonioxTransport: SonioxTransport {
     private var samples = 0
     private var words = 0
 
-    func connect(to _: URL) async throws {}
+    func connect(to _: URL, apiKey _: String) async throws {}
 
     func send(_ frame: SonioxOutboundFrame) async throws {
         guard !closed else { throw CancellationError() }

@@ -148,6 +148,9 @@ model ready across engine switches. If cloud captions lag, the panel continues
 with local captions until Soniox catches up. If local captions are still active
 on release, Nemotron completes the dictation locally. Otherwise the ready
 backup takes over if Soniox has not delivered a final result within 1.2 seconds.
+If the connection ends before the terminal message, Vocaret can still use
+fully committed Soniox text when the provider confirms coverage of all sent
+audio.
 
 ### Floating panel
 

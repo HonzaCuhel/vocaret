@@ -117,6 +117,45 @@ final class SonioxTranscriberTests: XCTestCase {
         XCTAssertEqual(kinds, [.configuration, .audio, .finalize])
     }
 
+    func testDictationWithoutFinishedFrameCanReturnOnlyFullyConfirmedAudio() async throws {
+        let complete = Data(#"{"tokens":[{"text":"Complete.","is_final":true}],"final_audio_proc_ms":100}"#.utf8)
+        let truncated = Data(#"{"tokens":[{"text":"Truncated.","is_final":true}],"final_audio_proc_ms":99}"#.utf8)
+        let provisional = Data(#"{"tokens":[{"text":"Tentative.","is_final":false}],"final_audio_proc_ms":100}"#.utf8)
+        for (response, expected) in [(complete, "Complete."), (truncated, nil), (provisional, nil)] {
+            let transport = FakeSonioxTransport(afterFinalize: [response])
+            let subject = SonioxTranscriber(configuration: configuration, transport: transport,
+                                             endStreamOnFinish: true, finalizationTimeout: .milliseconds(45))
+            try await subject.start(onPartial: { _ in })
+            try await subject.append([Float](repeating: 0.1, count: 1_600))
+            do {
+                let text = try await subject.finish()
+                XCTAssertEqual(text, expected)
+            } catch {
+                XCTAssertNil(expected)
+                XCTAssertEqual(error as? SonioxTranscriberError, .finalizationTimedOut)
+            }
+        }
+    }
+
+    func testCancelRejectsFullyConfirmedDictationWhenAcknowledgmentIsPending() async throws {
+        let transport = FakeSonioxTransport(afterFinalize: [
+            Data(#"{"tokens":[{"text":"Complete.","is_final":true}],"final_audio_proc_ms":100}"#.utf8)
+        ])
+        let subject = SonioxTranscriber(configuration: configuration, transport: transport, endStreamOnFinish: true)
+        let received = expectation(description: "fully committed text seen before cancellation")
+        try await subject.start(onPartial: { _ in received.fulfill() })
+        try await subject.append([Float](repeating: 0.1, count: 1_600))
+        let task = Task { try await subject.finish() }
+        await fulfillment(of: [received], timeout: 1)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Cancellation must win over recovery of committed text")
+        } catch {
+            XCTAssertEqual(error as? SonioxTranscriberError, .cancelled)
+        }
+    }
+
     func testFinishSendsSilenceThenFinalizeAndWaitsForFin() async throws {
         let transport = FakeSonioxTransport(afterFinalize: [
             response(tokens: [("Ahoj", true)]),
@@ -454,7 +493,7 @@ private actor FakeSonioxTransport: SonioxTransport {
         self.blockConnect = blockConnect
     }
 
-    func connect(to _: URL) async throws {
+    func connect(to _: URL, apiKey _: String) async throws {
         if blockConnect {
             let waiters = blockedSendWaiters
             blockedSendWaiters.removeAll()

@@ -81,6 +81,10 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     private var onDiarizedSegments: (@Sendable ([SonioxDiarizedSegment]) async -> Void)?
     private var lastPublishedPartial = ""
     private var processedAudioMS: Int?
+    private var sentSamples = 0
+    private var finalAudioMS = 0
+    private var requestedEndOfStream = false
+    private(set) var receivedEndOfStream = false
     private var lastPublishedDiarization: [SonioxDiarizedSegment] = []
     private var receiveTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
@@ -149,7 +153,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
             guard let configurationText = String(data: configurationData, encoding: .utf8) else {
                 throw SonioxTranscriberError.invalidResponse
             }
-            try await transport.connect(to: configuration.region.webSocketURL)
+            try await transport.connect(to: configuration.region.webSocketURL, apiKey: configuration.apiKey)
             try validateStartingState()
             try await writer.send(.text(configurationText))
             try validateStartingState()
@@ -194,6 +198,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
 
         do {
             try await writer.send(.binary(Self.pcmData(samples)))
+            sentSamples += samples.count
         } catch {
             if case .failure(let terminalError) = terminalResult { throw terminalError }
             let mapped = SonioxTranscriberError.transport(error.localizedDescription)
@@ -211,6 +216,18 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     }
 
     func processedAudioMilliseconds() async -> Int? { processedAudioMS }
+
+    func confirmedTranscript() async -> String? { coveredTranscript }
+
+    /// Soniox separately reports how much audio it has committed. An absent
+    /// terminal frame must never make us paste a partial or truncate the tail.
+    private var coveredTranscript: String? {
+        guard requestedEndOfStream, sentSamples > 0 else { return nil }
+        // Round up: a fractional millisecond of outgoing audio is still audio.
+        let requiredMilliseconds = (sentSamples + 15) / 16
+        guard finalAudioMS >= requiredMilliseconds else { return nil }
+        return accumulator.fullyCommittedText
+    }
 
     func detectedLanguage() -> String? {
         accumulator.detectedLanguage
@@ -249,6 +266,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
 
         do {
             if endStreamOnFinish {
+                requestedEndOfStream = true
                 try await writer.send(.text(""))
             } else {
                 try await writer.send(.binary(Data(count: 3_200 * MemoryLayout<Float>.size)))
@@ -310,6 +328,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
             }
 
             processedAudioMS = response.processedAudioMS ?? processedAudioMS
+            if let final = response.finalAudioMS { finalAudioMS = max(final, finalAudioMS) }
+            if response.finished { receivedEndOfStream = true }
             let update = accumulator.consume(response)
             // Acknowledgments only complete a stream after our own stop.
             // Capture this before callbacks, which can reenter the actor.
@@ -342,7 +362,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
 
     private func finalizationDidTimeOut() async {
         guard state == .finishing, terminalResult == nil else { return }
-        await complete(.failure(.finalizationTimedOut))
+        if let coveredTranscript { await complete(.success(coveredTranscript)) }
+        else { await complete(.failure(.finalizationTimedOut)) }
     }
 
     private func startDidTimeOut() async {

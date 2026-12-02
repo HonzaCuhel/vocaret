@@ -37,6 +37,9 @@ final class SonioxRealtimeProbeTests: XCTestCase {
             let count = await trace.count
             let missing = ["dnes", "korun", "zítra"].filter { !text.localizedCaseInsensitiveContains($0) }
             print("[soniox-probe] first_partial=\(first.map { began.duration(to: $0) } ?? .zero) updates=\(count) finalization=\(stopped.duration(to: .now)) missing_words=\(missing.count)")
+            let receivedEnd = await session.receivedEndOfStream
+            let fullyConfirmed = await session.confirmedTranscript() != nil
+            print("[soniox-probe] end_ack=\(receivedEnd) fully_confirmed=\(fullyConfirmed)")
             XCTAssertNotNil(first)
             XCTAssertEqual(missing.count, 0)
         } catch {
@@ -46,6 +49,10 @@ final class SonioxRealtimeProbeTests: XCTestCase {
                 XCTFail("Soniox send timed out after \(requested.duration(to: .now)); partial updates=\(count)")
             } else if case SonioxTranscriberError.server(let code, _, _, _) = error {
                 XCTFail("Soniox returned status \(code); partial updates=\(count)")
+            } else if case SonioxTranscriberError.finalizationTimedOut = error {
+                let first = await trace.first
+                let processed = await session.processedAudioMilliseconds() ?? -1
+                XCTFail("Soniox finalization timed out; partial updates=\(count) first_from_request=\(first.map { requested.duration(to: $0) } ?? .zero) processed_ms=\(processed)")
             } else {
                 XCTFail("Soniox request failed after \(requested.duration(to: .now)); partial updates=\(count)")
             }

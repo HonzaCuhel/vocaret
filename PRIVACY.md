@@ -9,7 +9,7 @@ With **Nemotron, Whisper or Parakeet selected**, microphone audio and transcript
 the Mac. Speech recognition uses Core ML. Normal dictation makes no additional AI
 formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
-With **Soniox selected**, Vocaret opens a WebSocket to the chosen Soniox EU or
+With **Soniox selected**, Vocaret opens an authenticated WebSocket to the chosen Soniox EU or
 US endpoint while dictation is active. The API key must belong to a project in
 that same region; Soniox notes that regional access may require contacting its
 support. Vocaret sends 16 kHz microphone audio plus

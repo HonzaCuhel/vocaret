@@ -63,7 +63,6 @@ struct SonioxConfiguration: Sendable {
 
     func data() throws -> Data {
         try JSONEncoder().encode(WireConfiguration(
-            apiKey: apiKey,
             model: Self.model,
             audioFormat: "pcm_f32le",
             sampleRate: 16_000,
@@ -78,7 +77,6 @@ struct SonioxConfiguration: Sendable {
     }
 
     private struct WireConfiguration: Encodable {
-        let apiKey: String
         let model: String
         let audioFormat: String
         let sampleRate: Int
@@ -91,7 +89,6 @@ struct SonioxConfiguration: Sendable {
         let context: Context
 
         enum CodingKeys: String, CodingKey {
-            case apiKey = "api_key"
             case model
             case audioFormat = "audio_format"
             case sampleRate = "sample_rate"
@@ -136,6 +133,7 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
     let errorMessage: String?
     let requestID: String?
     let processedAudioMS: Int?
+    let finalAudioMS: Int?
 
     private enum CodingKeys: String, CodingKey {
         case tokens
@@ -145,6 +143,7 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
         case errorMessage = "error_message"
         case requestID = "request_id"
         case processedAudioMS = "total_audio_proc_ms"
+        case finalAudioMS = "final_audio_proc_ms"
     }
 
     init(from decoder: Decoder) throws {
@@ -156,6 +155,7 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
         errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
         requestID = try container.decodeIfPresent(String.self, forKey: .requestID)
         processedAudioMS = try container.decodeIfPresent(Int.self, forKey: .processedAudioMS)
+        finalAudioMS = try container.decodeIfPresent(Int.self, forKey: .finalAudioMS)
     }
 }
 
@@ -170,6 +170,11 @@ struct SonioxTranscriptAccumulator: Sendable {
     private var committedText = ""
     private var tentativeText = ""
     private var finalLanguageWeights: [String: Int] = [:]
+
+    var fullyCommittedText: String? {
+        let text = committedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tentativeText.isEmpty && !text.isEmpty ? text : nil
+    }
 
     var detectedLanguage: String? {
         finalLanguageWeights.sorted { lhs, rhs in

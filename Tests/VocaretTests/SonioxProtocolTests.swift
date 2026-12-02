@@ -14,7 +14,7 @@ final class SonioxProtocolTests: XCTestCase {
         let object = try XCTUnwrap(
             JSONSerialization.jsonObject(with: configuration.data()) as? [String: Any]
         )
-        XCTAssertEqual(object["api_key"] as? String, "secret")
+        XCTAssertNil(object["api_key"])
         XCTAssertEqual(object["model"] as? String, "stt-rt-v6")
         XCTAssertEqual(object["audio_format"] as? String, "pcm_f32le")
         XCTAssertEqual(object["sample_rate"] as? Int, 16_000)
