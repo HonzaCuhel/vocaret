@@ -4,13 +4,16 @@ import XCTest
 @MainActor
 final class DictationCloudStartupTests: XCTestCase {
     func testWarmNemotronShowsSpeechDuringCaptureAndCoversSlowCloud() async throws {
-        guard let fixturePath = ProcessInfo.processInfo.environment["VOCARET_REALTIME_FIXTURE"] else {
+        let environment = ProcessInfo.processInfo.environment
+        let longFixture = environment["VOCARET_REALTIME_LONG_LOCAL_FIXTURE"]
+        guard let fixturePath = longFixture ?? environment["VOCARET_REALTIME_FIXTURE"] else {
             throw XCTSkip("Opt-in synthetic audio replay with the cached Nemotron model")
         }
         let settings = SettingsStore.shared
-        guard NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
-            throw XCTSkip("Requires a local model cache; no download")
-        }
+        let cached = longFixture == nil
+            ? NemotronEngine.hasCachedModel(in: settings.modelsDir)
+            : NemotronEngine.hasCachedStreamingModel(in: settings.modelsDir)
+        guard cached else { throw XCTSkip("Requires a local model cache; no download") }
         let engine = settings.asrEngine
         let language = settings.language
         let restrictions = settings.autoLanguages
@@ -31,14 +34,29 @@ final class DictationCloudStartupTests: XCTestCase {
         settings.keepModelLoaded = true
         settings.keepDictationHistory = false
         settings.pauseMediaWhileRecording = false
-        await Transcriber.shared.preload()
+        if longFixture == nil {
+            await Transcriber.shared.preload()
+        } else {
+            await Transcriber.shared.preloadForDictation()
+        }
 
-        let fixture = URL(fileURLWithPath: fixturePath)
-        let reader = try MeetingAudioFileReader(url: fixture)
-        var audio: [Float] = []
-        while let block = try reader.next() { audio += block }
+        let cases: [(engine: String, resumesCloud: Bool, path: String, english: Bool)]
+        if longFixture == nil {
+            cases = [("nemotron", false, fixturePath, false),
+                     ("soniox", false, fixturePath, false),
+                     ("soniox", true, fixturePath, false)]
+        } else {
+            let bilingual = environment["VOCARET_REALTIME_BILINGUAL_FIXTURE"].map {
+                [("nemotron", false, $0, true)]
+            } ?? []
+            cases = [("nemotron", false, fixturePath, false)] + bilingual
+        }
+        for (mode, resumesCloud, path, english) in cases {
+            let fixture = URL(fileURLWithPath: path)
+            let reader = try MeetingAudioFileReader(url: fixture)
+            var audio: [Float] = []
+            while let block = try reader.next() { audio += block }
 
-        for (mode, resumesCloud) in [("nemotron", false), ("soniox", false), ("soniox", true)] {
             settings.asrEngine = mode
             let selecting = ContinuousClock.now
             await Transcriber.shared.selectEngine(mode)
@@ -62,11 +80,18 @@ final class DictationCloudStartupTests: XCTestCase {
 
             let began = ContinuousClock.now
             var firstCaption: Duration?
+            var updatesAfterRollingWindow = 0
+            var lastText = ""
             for start in stride(from: 0, to: audio.count, by: 640) {
                 microphone.feed(Array(audio[start..<min(start + 640, audio.count)]))
                 try await Task.sleep(until: began.advanced(by: .seconds(Double(start + 640) / 16_000)), clock: .continuous)
-                if firstCaption == nil, !HUD.shared.model.partialText.isEmpty {
+                let text = HUD.shared.model.partialText
+                if firstCaption == nil, !text.isEmpty {
                     firstCaption = began.duration(to: .now)
+                }
+                if text != lastText {
+                    if start > 160_000 { updatesAfterRollingWindow += 1 }
+                    lastText = text
                 }
             }
             let captionTime = try XCTUnwrap(firstCaption)
@@ -78,6 +103,13 @@ final class DictationCloudStartupTests: XCTestCase {
                 XCTAssertEqual(HUD.shared.model.partialText, "Current cloud result")
             }
             let lastCaption = HUD.shared.model.partialText
+            if longFixture != nil {
+                // A streaming transcript keeps the beginning and appends the end.
+                XCTAssertTrue(lastCaption.localizedCaseInsensitiveContains("dokument"))
+                XCTAssertGreaterThan(updatesAfterRollingWindow, 5)
+                XCTAssertTrue(lastCaption.localizedCaseInsensitiveContains("modrý maják"),
+                              "The end of long dictation should already be visible")
+            }
             let stopped = ContinuousClock.now
             controller.toggle()
             if resumesCloud {
@@ -89,7 +121,10 @@ final class DictationCloudStartupTests: XCTestCase {
             }
             let delivery = stopped.duration(to: .now)
             let text = try XCTUnwrap(delivered)
-            for word in ["zítra", "schůzku", "dokument"] {
+            let expected = longFixture == nil
+                ? ["zítra", "schůzku", "dokument"]
+                : ["zítra", "dokument", "modrý maják"]
+            for word in expected + (english ? ["project budget"] : []) {
                 XCTAssertTrue(text.localizedCaseInsensitiveContains(word), "Missing expected word: \(word)")
             }
             XCTAssertLessThan(delivery, resumesCloud ? .seconds(2) : .seconds(1))
@@ -97,7 +132,7 @@ final class DictationCloudStartupTests: XCTestCase {
                 let closed = await session.closed
                 XCTAssertTrue(closed, "The cloud stream must be canceled on the stop deadline")
             }
-            print("[realtime-replay] engine=\(mode) resumes_cloud=\(resumesCloud) switch=\(selectionDuration) first_caption=\(captionTime) stop_to_delivery=\(delivery)")
+            print("[realtime-replay] recording_seconds=\(Double(audio.count) / 16_000) english=\(english) updates_after_10s=\(updatesAfterRollingWindow) engine=\(mode) resumes_cloud=\(resumesCloud) switch=\(selectionDuration) first_caption=\(captionTime) stop_to_delivery=\(delivery)")
         }
     }
 

@@ -2,8 +2,8 @@ import Foundation
 
 /// The input device controls callback sizes. Assemble fixed 100 ms packets so
 /// queue capacity measures seconds of speech and WebSocket send frequency is
-/// independent of the device. Overflow still sends the complete WAV to local
-/// recognition rather than silently returning a truncated cloud transcript.
+/// independent of the device. On overflow the caller can recover from the
+/// complete capture without returning a truncated transcript.
 final class LiveAudioChunkBuffer: @unchecked Sendable {
     static let packetSamples = 1_600
     let stream: AsyncStream<[Float]>

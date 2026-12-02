@@ -29,7 +29,7 @@ public enum L10n {
     static let cs: [String: String] = [
         "Dictation and meeting audio go to Soniox. Enabled AI formatting and meeting notes send transcript text to OpenAI. Saved history remains on this Mac.": "Zvuk diktování a meetingů jde do Sonioxu. Zapnuté AI formátování a poznámky z meetingů posílají text do OpenAI. Uložená historie zůstává na tomto Macu.",
         "Dictation and meeting audio go to your selected Soniox region. Saved history and local AI notes remain on this Mac.": "Zvuk diktování a meetingů jde do vybraného regionu Sonioxu. Uložená historie a lokální AI poznámky zůstávají na tomto Macu.",
-        "Local transcription in 25 European languages. Downloads 626 MB once. Unsupported languages and multi-language restrictions use Whisper.": "Místní přepis ve 25 evropských jazycích. Jednorázově stáhne 626 MB. Nepodporované jazyky a omezení na více jazyků používají Whisper.",
+        "Live local dictation in 25 European languages. Downloads about 600 MB. Unsupported languages and multi-language restrictions use Whisper.": "Živý místní přepis ve 25 evropských jazycích. Jednorázově stáhne přibližně 600 MB. Nepodporované jazyky a omezení na více jazyků používají Whisper.",
         "Listening…": "Poslouchám…",
         "Microphone stopped · Press to insert captured speech": "Mikrofon se zastavil · Stisknutím vložíte zachycený text",
         "Meeting notes model": "Model pro poznámky z meetingu",

@@ -465,7 +465,7 @@ struct SettingsView: View {
         case "soniox":
             return L("Live words appear while you speak. Audio is processed in your selected Soniox region.")
         case "nemotron":
-            return L("Local transcription in 25 European languages. Downloads 626 MB once. Unsupported languages and multi-language restrictions use Whisper.")
+            return L("Live local dictation in 25 European languages. Downloads about 600 MB. Unsupported languages and multi-language restrictions use Whisper.")
         case "parakeet":
             return L("Fast local transcription. Best for plain Czech; mixed English terms may be less accurate.")
         default:
@@ -662,8 +662,9 @@ struct SettingsSnapshot: Equatable {
         if language != old.language { s.language = language }
         if autoLanguages != old.autoLanguages { s.autoLanguages = autoLanguages }
         if whisperModel != old.whisperModel { s.whisperModel = whisperModel }
-        if asrEngine != old.asrEngine {
-            s.asrEngine = asrEngine
+        if asrEngine != old.asrEngine { s.asrEngine = asrEngine }
+        if asrEngine != old.asrEngine
+            || (asrEngine == "nemotron" && (language != old.language || autoLanguages != old.autoLanguages)) {
             Task { await Transcriber.shared.selectEngine(asrEngine) }
         }
         if sonioxRegion != old.sonioxRegion { s.sonioxRegion = sonioxRegion }
@@ -678,7 +679,10 @@ struct SettingsSnapshot: Equatable {
         if cleanMeetings != old.cleanMeetings { s.cleanMeetings = cleanMeetings }
         if keepRecordings != old.keepRecordings { s.keepRecordings = keepRecordings }
         if keepDictationHistory != old.keepDictationHistory { s.keepDictationHistory = keepDictationHistory }
-        if keepModelLoaded != old.keepModelLoaded { s.keepModelLoaded = keepModelLoaded }
+        if keepModelLoaded != old.keepModelLoaded {
+            s.keepModelLoaded = keepModelLoaded
+            Task { await Transcriber.shared.applyModelResidencyPreference() }
+        }
         if dictationKeyCode != old.dictationKeyCode || dictationModifiers != old.dictationModifiers {
             s.dictationKeyCode = dictationKeyCode; s.dictationModifiers = dictationModifiers
         }

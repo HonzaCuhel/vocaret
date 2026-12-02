@@ -51,6 +51,7 @@ public actor Transcriber {
                 return await ParakeetEngine.shared.isReady
             case .nemotron:
                 guard let language = nemotronLanguage else { return whisper != nil }
+                if await NemotronEngine.shared.streamingIsReady(language: language) { return true }
                 return await NemotronEngine.shared.isReady(language: language)
             }
         }
@@ -59,6 +60,38 @@ public actor Transcriber {
     /// Called at app launch so the first dictation has no model-load latency.
     public func preload() async {
         await prepare(engine: SettingsStore.shared.asrEngine)
+    }
+
+    func preloadForDictation() async {
+        let settings = SettingsStore.shared
+        guard settings.keepModelLoaded else { return }
+        let engine = settings.asrEngine
+        if engine == "nemotron", let language = nemotronLanguage {
+            if await NemotronEngine.shared.prepareStreaming(language: language) { return }
+            guard language == nemotronLanguage else { return }
+        }
+        guard engine == settings.asrEngine, settings.keepModelLoaded, !Task.isCancelled else { return }
+        await prepare(engine: engine)
+    }
+
+    func streamLocalDictation(
+        _ buffer: LiveAudioChunkBuffer, language: NemotronUnifiedLanguage,
+        partial: @Sendable (String) async -> Void
+    ) async throws -> String? {
+        unloadTask?.cancel()
+        unloadTask = nil
+        defer { scheduleUnloadIfConfigured() }
+        return try await NemotronEngine.shared.streamDictation(buffer, language: language, partial: partial)
+    }
+
+    func applyModelResidencyPreference() async {
+        if SettingsStore.shared.keepModelLoaded {
+            await preloadCloudFallback()
+            await preloadForDictation()
+        } else {
+            await NemotronEngine.shared.unloadStreaming()
+            scheduleUnloadIfConfigured()
+        }
     }
 
     private var nemotronLanguage: NemotronUnifiedLanguage? {
@@ -145,8 +178,14 @@ public actor Transcriber {
         await unload(keepingNemotron: keepNemotron)
         guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine),
               settings.keepModelLoaded else { return }
-        if engine == "soniox" { await preloadCloudFallback() }
-        else { await prepare(engine: engine) }
+        if engine == "soniox" {
+            await NemotronEngine.shared.unloadStreaming()
+            await preloadCloudFallback()
+        } else if engine == "nemotron" {
+            Task { await preloadForDictation() }
+        } else {
+            await prepare(engine: engine)
+        }
     }
 
     private enum Decoder {

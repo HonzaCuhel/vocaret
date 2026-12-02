@@ -1,4 +1,5 @@
 import AppKit
+import FluidAudio
 
 private enum LiveDictationConfigurationError: Error, LocalizedError {
     case missingSonioxKey
@@ -80,10 +81,10 @@ public final class DictationController {
     private var showsLocalPreview = false
     private var speechWatcher: Task<Void, Never>?
     private var liveAudioBuffer: LiveAudioChunkBuffer?
-    private var liveAudioTask: Task<CloudTranscript, Error>?
+    private var liveAudioTask: Task<LiveTranscript, Error>?
     /// Ownership moves here after recording stops so Esc can still close a
     /// stalled, potentially billable cloud stream while finalization is active.
-    private var finishingLiveAudioTask: Task<CloudTranscript, Error>?
+    private var finishingLiveAudioTask: Task<LiveTranscript, Error>?
     private var finishingLiveOwner: Int?
     private var recordingNotice: String?
     private var recordingEngine = "whisper"
@@ -262,6 +263,17 @@ public final class DictationController {
                         return try await self.streamDictation(owner: owner, buffer: buffer)
                     }
                 } else {
+                    let settings = SettingsStore.shared
+                    if recordingEngine == "nemotron",
+                       let language = NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) {
+                        let buffer = LiveAudioChunkBuffer(capacity: 30)
+                        liveAudioBuffer = buffer
+                        recorder.onSamples = { buffer.yield($0) }
+                        liveAudioTask = Task { [weak self] in
+                            guard let self else { throw CancellationError() }
+                            return try await self.streamLocalDictation(owner: owner, language: language, buffer: buffer)
+                        }
+                    }
                     try recorder.startInMemory()
                 }
             } catch {
@@ -277,7 +289,7 @@ public final class DictationController {
             Log.info("Dictation microphone ready in \(captureStart.duration(to: .now))")
             SoundPlayer.play(.start)
             state = .recording
-            startSpeechWatcher()
+            if recordingEngine == "soniox" || liveAudioTask == nil { startSpeechWatcher() }
             if SettingsStore.shared.pushToTalk {
                 let settings = SettingsStore.shared
                 HotkeyManager.shared.beginReleaseWatch(
@@ -317,12 +329,12 @@ public final class DictationController {
         HUD.shared.update(notice)
     }
 
-    private struct CloudTranscript: Sendable {
+    private struct LiveTranscript: Sendable {
         let text: String
         let language: String?
     }
 
-    private func streamDictation(owner: Int, buffer: LiveAudioChunkBuffer) async throws -> CloudTranscript {
+    private func streamDictation(owner: Int, buffer: LiveAudioChunkBuffer) async throws -> LiveTranscript {
         do {
             guard let apiKey = try await loadSonioxKey() else {
                 throw LiveDictationConfigurationError.missingSonioxKey
@@ -385,7 +397,7 @@ public final class DictationController {
                         try Task.checkCancellation()
                         text = confirmed
                     }
-                    return CloudTranscript(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                    return LiveTranscript(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
                         language: await session.detectedLanguage())
                 } catch {
                     await session.cancel()
@@ -404,6 +416,36 @@ public final class DictationController {
             }
             throw error
         }
+    }
+
+    private func streamLocalDictation(
+        owner: Int, language: NemotronUnifiedLanguage, buffer: LiveAudioChunkBuffer
+    ) async throws -> LiveTranscript {
+        do {
+            let text = try await Transcriber.shared.streamLocalDictation(buffer, language: language) { [weak self] partial in
+                await MainActor.run { [weak self] in
+                    guard let self, self.startupGeneration == owner, self.state == .recording,
+                          self.liveAudioBuffer === buffer else { return }
+                    self.publishCaption(partial, source: "Nemotron streaming")
+                }
+            }
+            if let text {
+                return LiveTranscript(text: text, language: language == .auto ? nil : language.rawValue)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            Log.warn("Nemotron streaming failed: \(error.localizedDescription)")
+        }
+
+        try Task.checkCancellation()
+        buffer.finish()
+        if startupGeneration == owner, state == .recording, liveAudioBuffer === buffer {
+            recorder.onSamples = nil
+            liveAudioBuffer = nil
+            startSpeechWatcher()
+        }
+        return LiveTranscript(text: "", language: nil)
     }
 
     private static func checkLiveAudioBuffer(_ buffer: LiveAudioChunkBuffer) throws {
@@ -584,7 +626,10 @@ public final class DictationController {
                 var cloudText: String?
                 var cloudLanguage: String?
                 var cloudFailure: String?
-                if let audioTaskBeingFinalized {
+                var localStreamResult: LiveTranscript?
+                if let audioTaskBeingFinalized, engine == "nemotron" {
+                    localStreamResult = try await audioTaskBeingFinalized.value
+                } else if let audioTaskBeingFinalized {
                     let fallbackReady = await Transcriber.shared.cloudFallbackIsReady()
                     if fallbackReady && localPreviewWasActive { audioTaskBeingFinalized.cancel() }
                     let deadline = fallbackReady && !localPreviewWasActive ? Task {
@@ -643,6 +688,10 @@ public final class DictationController {
                         text = fallback.text
                         transcriptLanguage = fallback.language
                         modelLabel = fallback.model
+                    } else if let localStreamResult, !localStreamResult.text.isEmpty {
+                        text = localStreamResult.text
+                        transcriptLanguage = localStreamResult.language
+                        modelLabel = NemotronEngine.modelLabel
                     } else if let headStart {
                         text = try await headStart.value
                         transcriptLanguage = await Transcriber.shared.lastLanguage

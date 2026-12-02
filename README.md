@@ -127,8 +127,10 @@ settings. The menu also exposes the latest dictation if insertion fails.
 4. Connect. Settings shows current-month realtime cost, requests, and duration.
 
 Soniox is optional and paid. Select Nemotron Unified, Whisper, or Parakeet for fully local use. Nemotron's
-626 MB Core ML model supports 25 European languages and can switch between them
-in automatic mode. An explicit single language is used as a prompt. Explicit
+Core ML model supports 25 European languages and can switch between them in
+automatic mode. Local dictation streams text as you speak and refreshes the
+language context at natural pauses. The streaming model is about 620 MB.
+Batch transcription can download a separate encoder. An explicit single language is used as a prompt. Explicit
 unsupported languages and hard restrictions to multiple languages use Whisper.
 The first local preparation can take longer; leave **Keep the speech model loaded**
 on to avoid a model load in the hotkey path.
@@ -143,8 +145,8 @@ the retained audio is transcribed locally after you release the shortcut.
 Dictation starts as soon as the microphone is ready, while Soniox connects in
 parallel. Up to 12 seconds of audio are buffered in 100 ms packets. The
 dictation stream uses 16 kHz, 16-bit mono PCM. Stalled
-dictation sends time out after 2 seconds when the local backup is ready. With a compatible Nemotron model
-already cached and **Keep the speech model loaded** enabled, the app keeps that
+dictation sends time out after 2 seconds when the local backup is ready. With a compatible batch
+Nemotron encoder already cached and **Keep the speech model loaded** enabled, the app keeps that
 model ready across engine switches. If cloud captions lag, the panel continues
 with local captions until Soniox catches up. If local captions are still active
 on release, Nemotron completes the dictation locally. Otherwise the ready

@@ -34,7 +34,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             let settings = SettingsStore.shared
             let target = ModelLifecyclePolicy.preloadTarget(engine: settings.asrEngine)
             if target != .none, settings.keepModelLoaded {
-                await Transcriber.shared.preload()
+                await Transcriber.shared.preloadForDictation()
             }
             let ready: Bool
             if target == .none {

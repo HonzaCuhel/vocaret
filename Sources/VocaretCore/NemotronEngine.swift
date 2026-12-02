@@ -1,3 +1,4 @@
+import AVFoundation
 import FluidAudio
 import Foundation
 
@@ -9,7 +10,21 @@ actor NemotronEngine {
     private var manager: UnifiedAsrManager?
     private var loadedLanguage: NemotronUnifiedLanguage?
     private var loadTask: Task<UnifiedAsrManager, Error>?
-    private var generation = 0
+    private var offlineGeneration = 0
+    private var streamingManager: StreamingUnifiedAsrManager?
+    private var streamingLanguage: NemotronUnifiedLanguage?
+    private var streamingLoadTask: Task<StreamingUnifiedAsrManager, Error>?
+    private var streamingGeneration = 0
+    private var streamingInUse = false
+
+    private static let modelDirectory = "nemotron-labs-unified-asr/coreml"
+    private static let streamingCache = "StreamingDictation"
+    private static let commonModelFiles = [
+        "nemotron_unified_decoder.mlmodelc/model.mil",
+        "nemotron_unified_joint_decision_single_step.mlmodelc/model.mil",
+        "vocab.json"
+    ]
+    private static let streamingEncoder = "nemotron_unified_encoder_streaming_70_2_5_int8.mlmodelc"
 
     /// An explicit list of multiple languages is a hard restriction. Nemotron's
     /// automatic prompt cannot enforce that list, so keep it on Whisper.
@@ -23,13 +38,19 @@ actor NemotronEngine {
     }
 
     static func hasCachedModel(in modelsDirectory: URL) -> Bool {
-        let directory = modelsDirectory.appendingPathComponent("nemotron-labs-unified-asr/coreml")
-        return [
-            "nemotron_unified_encoder_int8.mlmodelc/model.mil",
-            "nemotron_unified_decoder.mlmodelc/model.mil",
-            "nemotron_unified_joint_decision_single_step.mlmodelc/model.mil",
-            "vocab.json"
-        ].allSatisfy { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }
+        hasCachedFiles(in: modelsDirectory, ["nemotron_unified_encoder_int8.mlmodelc/model.mil"])
+    }
+
+    static func hasCachedStreamingModel(in modelsDirectory: URL) -> Bool {
+        let base = modelsDirectory.appendingPathComponent(streamingCache)
+        return hasCachedFiles(in: base, ["\(streamingEncoder)/model.mil", "\(streamingEncoder)/weights/weight.bin"])
+    }
+
+    private static func hasCachedFiles(in modelsDirectory: URL, _ encoderFiles: [String]) -> Bool {
+        let directory = modelsDirectory.appendingPathComponent(modelDirectory)
+        return (commonModelFiles + encoderFiles).allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
     }
 
     func isReady(language: NemotronUnifiedLanguage) -> Bool {
@@ -46,8 +67,154 @@ actor NemotronEngine {
         return try await model.transcribe(samples)
     }
 
+    func streamingIsReady(language: NemotronUnifiedLanguage) -> Bool {
+        streamingManager != nil && streamingLanguage == language
+    }
+
+    func prepareStreaming(language: NemotronUnifiedLanguage) async -> Bool {
+        if streamingIsReady(language: language) { return true }
+        if streamingLanguage != language {
+            unloadStreaming()
+            streamingLanguage = language
+        }
+
+        let task: Task<StreamingUnifiedAsrManager, Error>
+        if let loading = streamingLoadTask {
+            task = loading
+        } else {
+            streamingGeneration &+= 1
+            task = Task {
+                let config = UnifiedConfig(chunkFrames: 2, rightFrames: 5, family: .nemotronMultilingual(language))
+                let model = StreamingUnifiedAsrManager(config: config)
+                // FluidAudio can repair this cache without evicting our offline encoder.
+                let base = SettingsStore.shared.modelsDir.appendingPathComponent(Self.streamingCache)
+                try await model.loadModels(to: base)
+                try Task.checkCancellation()
+                return model
+            }
+            streamingLoadTask = task
+        }
+
+        let owner = streamingGeneration
+        do {
+            let loaded = try await task.value
+            guard owner == streamingGeneration, !task.isCancelled else { return false }
+            streamingManager = loaded
+        } catch {
+            guard owner == streamingGeneration, !task.isCancelled else { return false }
+            Log.warn("Nemotron streaming unavailable: \(error.localizedDescription)")
+        }
+        streamingLoadTask = nil
+        return streamingIsReady(language: language)
+    }
+
+    func streamDictation(
+        _ buffer: LiveAudioChunkBuffer,
+        language: NemotronUnifiedLanguage,
+        partial: @Sendable (String) async -> Void
+    ) async throws -> String? {
+        guard streamingLanguage == language, let streamingManager, !streamingInUse else { return nil }
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: MicRecorder.whisperSampleRate,
+                                         channels: 1, interleaved: false),
+              let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(LiveAudioChunkBuffer.packetSamples))
+        else { return nil }
+        streamingInUse = true
+        defer { streamingInUse = false }
+        try await streamingManager.reset()
+
+        // RMS is measured on complete packets, so allow one packet at the edge of a pause.
+        let pauseSamples = Int(UtteranceChunker().mergeGapSeconds * MicRecorder.whisperSampleRate)
+            - LiveAudioChunkBuffer.packetSamples
+        var quietSamples = 0
+        var peakEnergy: Float = 0
+        var utteranceActive = false
+        var preRoll: [Float] = []
+        var committed = ""
+        var last = ""
+        for await packet in buffer.stream {
+            try Task.checkCancellation()
+            if buffer.hasOverflowed { return nil }
+            let rms = (packet.reduce(Float.zero) { $0 + $1 * $1 } / Float(packet.count)).squareRoot()
+            peakEnergy = max(peakEnergy, rms)
+            let isQuiet = rms < (SpeechPause.speechThreshold(peakEnergy: peakEnergy) ?? SpeechPause.absoluteThreshold)
+            if !utteranceActive {
+                if isQuiet {
+                    preRoll = packet
+                    continue
+                }
+                if !preRoll.isEmpty {
+                    try await Self.append(preRoll, using: audio, to: streamingManager)
+                    preRoll.removeAll()
+                }
+                utteranceActive = true
+            }
+            quietSamples = isQuiet ? quietSamples + packet.count : 0
+            try await Self.append(packet, using: audio, to: streamingManager)
+
+            let tail: String
+            if quietSamples >= pauseSamples {
+                // Start acoustic and language context afresh at a natural pause.
+                // The RNNT decoder otherwise carries the preceding language across it.
+                tail = ""
+                let segment = Transcriber.sanitize(try await streamingManager.finish())
+                committed = Self.join(committed, segment)
+                try await streamingManager.reset()
+                quietSamples = 0
+                peakEnergy = 0
+                utteranceActive = false
+            } else {
+                try await streamingManager.processBufferedAudio()
+                _ = await streamingManager.consumeTokenTimings()
+                tail = await streamingManager.getPartialTranscript()
+            }
+            let text = Self.join(committed, tail)
+            try Task.checkCancellation()
+            if !text.isEmpty, text != last {
+                last = text
+                await partial(text)
+            }
+        }
+        try Task.checkCancellation()
+        if buffer.hasOverflowed { return nil }
+        if utteranceActive {
+            let tail = Transcriber.sanitize(try await streamingManager.finish())
+            committed = Self.join(committed, tail)
+        }
+        try Task.checkCancellation()
+        return committed
+    }
+
+    private static func append(_ packet: [Float], using audio: AVAudioPCMBuffer,
+                               to manager: StreamingUnifiedAsrManager) async throws {
+        audio.frameLength = AVAudioFrameCount(packet.count)
+        packet.withUnsafeBufferPointer { samples in
+            guard let base = samples.baseAddress, let channel = audio.floatChannelData?[0] else { return }
+            channel.update(from: base, count: packet.count)
+        }
+        try await manager.appendAudio(audio)
+    }
+
+    private static func join(_ committed: String, _ tail: String) -> String {
+        if committed.isEmpty { return tail }
+        if tail.isEmpty { return committed }
+        return committed + " " + tail
+    }
+
     func unload() {
-        generation &+= 1
+        unloadStreaming()
+        unloadOffline()
+    }
+
+    func unloadStreaming() {
+        streamingGeneration &+= 1
+        streamingLoadTask?.cancel()
+        streamingLoadTask = nil
+        streamingManager = nil
+        streamingLanguage = nil
+    }
+
+    private func unloadOffline() {
+        offlineGeneration &+= 1
         loadTask?.cancel()
         loadTask = nil
         manager = nil
@@ -55,12 +222,12 @@ actor NemotronEngine {
     }
 
     private func ensureLoaded(language: NemotronUnifiedLanguage) async throws -> UnifiedAsrManager {
-        if loadedLanguage != language { unload() }
+        if loadedLanguage != language { unloadOffline() }
         if let manager { return manager }
-        let owner = generation
+        let owner = offlineGeneration
         if let loadTask {
             let loaded = try await loadTask.value
-            guard owner == generation else { throw CancellationError() }
+            guard owner == offlineGeneration else { throw CancellationError() }
             return loaded
         }
         loadedLanguage = language
@@ -73,9 +240,9 @@ actor NemotronEngine {
             return models
         }
         loadTask = task
-        defer { if owner == generation { loadTask = nil } }
+        defer { if owner == offlineGeneration { loadTask = nil } }
         let loaded = try await task.value
-        guard owner == generation else { throw CancellationError() }
+        guard owner == offlineGeneration else { throw CancellationError() }
         manager = loaded
         return loaded
     }

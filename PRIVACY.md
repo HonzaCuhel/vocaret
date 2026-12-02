@@ -68,9 +68,10 @@ server.
    `FluidInference/parakeet-tdt-0.6b-v3-coreml`).
 
 4. Only if you select Nemotron Unified: the quantized NVIDIA Nemotron Unified
-   0.6B Core ML model (~626 MB) from Hugging Face
-   (`FluidInference/nemotron-labs-unified-asr-0.6b-coreml`), stored in the same
-   local Models cache. Audio and transcripts are processed on the Mac.
+   0.6B streaming Core ML model (about 620 MB) from Hugging Face
+   (`FluidInference/nemotron-labs-unified-asr-0.6b-coreml`), stored in the local
+   Models cache. Batch transcription can download a separate encoder from the
+   same repository. Audio and transcripts are processed on the Mac.
 
 After local model downloads, Nemotron/Whisper/Parakeet dictation and local Qwen meeting notes work
 offline. Soniox and GPT-5 nano each require networking and their own paid API
