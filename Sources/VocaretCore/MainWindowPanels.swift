@@ -182,6 +182,7 @@ struct SettingsView: View {
                 Picker(L("Speech engine"), selection: $settings.asrEngine) {
                     Text("Whisper").tag("whisper")
                     Text("Parakeet").tag("parakeet")
+                    Text("Nemotron Unified").tag("nemotron")
                     Text(L("Soniox Live")).tag("soniox")
                 }
                 Text(speechEngineDescription)
@@ -463,6 +464,8 @@ struct SettingsView: View {
         switch settings.asrEngine {
         case "soniox":
             return L("Live words appear while you speak. Audio is processed in your selected Soniox region.")
+        case "nemotron":
+            return L("Local transcription in 25 European languages. Downloads 626 MB once. Unsupported languages and multi-language restrictions use Whisper.")
         case "parakeet":
             return L("Fast local transcription. Best for plain Czech; mixed English terms may be less accurate.")
         default:

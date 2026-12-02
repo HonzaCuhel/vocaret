@@ -31,6 +31,12 @@ The underlying [Whisper](https://github.com/openai/whisper) model and code are
 © OpenAI, MIT licensed. Vocaret deliberately does **not** bundle these weights;
 they are fetched from their original source at runtime.
 
+**Nemotron Unified ASR 0.6B (optional speech engine)** — © NVIDIA Corporation.
+The [original model weights](https://huggingface.co/nvidia/nemotron-labs-unified-asr-0.6b)
+are provided under OpenMDW 1.1. Fluid Inference provides the
+[Core ML conversion](https://huggingface.co/FluidInference/nemotron-labs-unified-asr-0.6b-coreml)
+downloaded on demand when Nemotron is selected.
+
 **Parakeet TDT 0.6B v3 (optional speech engine)** — © NVIDIA Corporation,
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Original model:
 [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3);

@@ -117,6 +117,11 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.dictationCleanupModel, "local")
     }
 
+    func testNemotronCanBeSelectedAcrossLaunches() {
+        store.asrEngine = "nemotron"
+        XCTAssertEqual(store.asrEngine, "nemotron")
+    }
+
     func testSonioxDoesNotRequireLocalModelPreload() {
         XCTAssertEqual(ModelLifecyclePolicy.preloadTarget(engine: "soniox"), .none)
     }
@@ -124,14 +129,14 @@ final class SettingsStoreTests: XCTestCase {
     func testSwitchingFromWhisperToParakeetUnloadsBothBeforePreload() {
         XCTAssertEqual(
             ModelLifecyclePolicy.switchActions(from: "whisper", to: "parakeet"),
-            [.unloadWhisper, .unloadParakeet, .preloadParakeet]
+            [.unloadWhisper, .unloadParakeet, .unloadNemotron, .preloadParakeet]
         )
     }
 
     func testSwitchingToSonioxOnlyUnloadsLocalModels() {
         XCTAssertEqual(
             ModelLifecyclePolicy.switchActions(from: "parakeet", to: "soniox"),
-            [.unloadWhisper, .unloadParakeet]
+            [.unloadWhisper, .unloadParakeet, .unloadNemotron]
         )
     }
 

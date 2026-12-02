@@ -664,7 +664,12 @@ public final class DictationController {
     }
 
     private static func localModelLabel(for engine: String) -> String {
-        engine == "parakeet" ? ParakeetEngine.modelLabel : SettingsStore.shared.whisperModel
+        let settings = SettingsStore.shared
+        if engine == "parakeet" { return ParakeetEngine.modelLabel }
+        if engine == "nemotron", NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil {
+            return NemotronEngine.modelLabel
+        }
+        return settings.whisperModel
     }
 
     private func registerCancelHotkey() {

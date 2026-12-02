@@ -68,12 +68,12 @@ YouTube needs browser Automation and JavaScript permissions. See
   cursor. A quick tap toggles recording.
 - **Multilingual dictation** — language is detected per utterance, including
   Czech, English, German, and other languages supported by the selected engine.
-- **Local or live** — use local Whisper/Parakeet, or bring a Soniox key for live
+- **Local or live** — use local Nemotron/Whisper/Parakeet, or bring a Soniox key for live
   words with automatic local fallback.
 - **Meeting transcription** — `⌃⌥M` captures microphone and system audio without
   a virtual audio driver. With Soniox selected, continuous streams identify
   individual voices as `Call · Speaker 1`, `Call · Speaker 2`, and separate
-  microphone speakers. Local Whisper/Parakeet distinguish `Me` / `Them` by source.
+  microphone speakers. Local engines distinguish `Me` / `Them` by source.
   The Meetings window follows live speaker-labelled passages.
 - **Meeting notes** — choose local Qwen or GPT-5 nano for optional notes.
   GPT-5 nano uses the OpenAI API. Notes contain a summary, decisions, action items and open questions,
@@ -85,7 +85,7 @@ YouTube needs browser Automation and JavaScript permissions. See
   including long sentences without punctuation. The complete transcript is
   preserved for insertion and history.
 
-Whisper, Parakeet, and Qwen through llama.cpp run locally. Soniox is an explicit
+Nemotron, Whisper, Parakeet, and Qwen through llama.cpp run locally. Soniox is an explicit
 opt-in for live dictation and meeting audio; GPT-5 nano is a separate opt-in that
 receives meeting transcript text for optional notes. See [PRIVACY.md](PRIVACY.md)
 for the exact data flow. Speaker numbers belong to a single meeting and audio
@@ -95,7 +95,7 @@ source; they do not identify real names or track voices between meetings.
 
 - **Apple Silicon** Mac (M1 or newer)
 - **macOS 14.4+**
-- Xcode or the Command Line Tools, to build
+- Swift 6 or later via Xcode or the Command Line Tools, to build
 - ~1.6 GB for the default speech model; ~2.4 GB more for optional cleanup
 
 ## Install
@@ -163,7 +163,12 @@ settings. The menu also exposes the latest dictation if insertion fails.
    requires an EU project key and **European Union**.
 4. Connect. Settings shows current-month realtime cost, requests, and duration.
 
-Soniox is optional and paid. Select Whisper or Parakeet for fully local use.
+Soniox is optional and paid. Select Nemotron Unified, Whisper, or Parakeet for fully local use. Nemotron's
+626 MB Core ML model supports 25 European languages and can switch between them
+in automatic mode. An explicit single language is used as a prompt. Explicit
+unsupported languages and hard restrictions to multiple languages use Whisper.
+The first local preparation can take longer; leave **Keep the speech model loaded**
+on to avoid a model load in the hotkey path.
 Automatic detection is unrestricted by default, including German. Choose a
 fixed language or a restricted set under **Settings → Detection languages**
 when needed; previously saved restrictions are preserved. Selected languages use Soniox's
@@ -221,7 +226,7 @@ behavior. Advanced options are also available through `defaults`:
 
 ```bash
 defaults write com.jancuhel.vocaret whisperModel openai_whisper-large-v3-v20240930_626MB
-defaults write com.jancuhel.vocaret asrEngine parakeet   # or: whisper
+defaults write com.jancuhel.vocaret asrEngine nemotron   # or: whisper, parakeet
 defaults write com.jancuhel.vocaret sonioxRegion eu      # or: us
 defaults write com.jancuhel.vocaret asrEngine soniox
 defaults write com.jancuhel.vocaret dictationCleanupModel gpt-5-nano # meeting notes only; or: local

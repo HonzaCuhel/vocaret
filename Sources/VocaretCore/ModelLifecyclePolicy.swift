@@ -2,13 +2,16 @@ enum LocalModelTarget: Equatable, Sendable {
     case none
     case whisper
     case parakeet
+    case nemotron
 }
 
 enum ModelLifecycleAction: Equatable, Sendable {
     case unloadWhisper
     case unloadParakeet
+    case unloadNemotron
     case preloadWhisper
     case preloadParakeet
+    case preloadNemotron
 }
 
 enum ModelLifecyclePolicy {
@@ -28,12 +31,13 @@ enum ModelLifecyclePolicy {
         switch engine.lowercased() {
         case "soniox": .none
         case "parakeet": .parakeet
+        case "nemotron": .nemotron
         default: .whisper
         }
     }
 
     static func switchActions(from _: String, to engine: String) -> [ModelLifecycleAction] {
-        var actions: [ModelLifecycleAction] = [.unloadWhisper, .unloadParakeet]
+        var actions: [ModelLifecycleAction] = [.unloadWhisper, .unloadParakeet, .unloadNemotron]
         switch preloadTarget(engine: engine) {
         case .none:
             break
@@ -41,6 +45,8 @@ enum ModelLifecyclePolicy {
             actions.append(.preloadWhisper)
         case .parakeet:
             actions.append(.preloadParakeet)
+        case .nemotron:
+            actions.append(.preloadNemotron)
         }
         return actions
     }

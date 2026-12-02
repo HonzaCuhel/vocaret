@@ -5,7 +5,7 @@ This document states exactly what leaves the Mac in each mode.
 
 ## What leaves your Mac
 
-With **Whisper or Parakeet selected**, microphone audio and transcripts stay on
+With **Nemotron, Whisper or Parakeet selected**, microphone audio and transcripts stay on
 the Mac. Speech recognition uses Core ML. Normal dictation makes no additional AI
 formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
@@ -50,7 +50,7 @@ and `openai.key` instead; the directory is mode `0700`, each file is mode
 There is no Vocaret analytics, telemetry, crash reporting, account, or operated
 server.
 
-**Three possible downloads, all one-time and all of models, never of your data:**
+**Optional model downloads:**
 
 1. On first launch Vocaret downloads the speech-recognition model (~1.6 GB for
    the default Whisper large-v3-turbo) from Hugging Face (`huggingface.co`,
@@ -65,13 +65,18 @@ server.
    TDT 0.6B v3 Core ML model (~500 MB) from Hugging Face (repository
    `FluidInference/parakeet-tdt-0.6b-v3-coreml`).
 
-After local model downloads, Whisper/Parakeet dictation and local Qwen meeting notes work
+4. Only if you select Nemotron Unified: the quantized NVIDIA Nemotron Unified
+   0.6B Core ML model (~626 MB) from Hugging Face
+   (`FluidInference/nemotron-labs-unified-asr-0.6b-coreml`), stored in the same
+   local Models cache. Audio and transcripts are processed on the Mac.
+
+After local model downloads, Nemotron/Whisper/Parakeet dictation and local Qwen meeting notes work
 offline. Soniox and GPT-5 nano each require networking and their own paid API
 access.
 
 ## Live meetings
 
-Meeting transcription follows the selected speech engine. Whisper and Parakeet
+Meeting transcription follows the selected speech engine. Local engines
 stay local and distinguish the microphone from system audio. With Soniox selected,
 both tracks stream to the selected Soniox region over separate continuous
 connections for live speaker diarization. Each connection is a separate billable
