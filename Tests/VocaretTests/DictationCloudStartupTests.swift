@@ -131,7 +131,8 @@ final class DictationCloudStartupTests: XCTestCase {
         let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
             makeLiveSession: { configuration in
                 let syntheticConfiguration = SonioxConfiguration(apiKey: configuration.apiKey,
-                    region: configuration.region, languageHints: ["cs", "en"], terms: [], languageHintsStrict: false)
+                    region: configuration.region, languageHints: ["cs", "en"], terms: [],
+                    languageHintsStrict: false, audioFormat: configuration.audioFormat)
                 return SonioxTranscriber(configuration: syntheticConfiguration, startTimeout: .seconds(5))
             },
             loadSonioxKey: {
@@ -186,8 +187,15 @@ final class DictationCloudStartupTests: XCTestCase {
         let session = DelayedStartupSession()
         let delivered = expectation(description: "transcript delivered after delayed cloud startup")
         var transcript: String?
+        var audioFormat: String?
         let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
-            makeLiveSession: { _ in session }, loadSonioxKey: { "synthetic" })
+            makeLiveSession: { configuration in
+                let payload = try? configuration.data()
+                if let payload, let fields = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] {
+                    audioFormat = fields["audio_format"] as? String
+                }
+                return session
+            }, loadSonioxKey: { "synthetic" })
         controller.transcriptDestination = { { text in transcript = text; delivered.fulfill() } }
         defer {
             controller.cancel()
@@ -210,6 +218,7 @@ final class DictationCloudStartupTests: XCTestCase {
         await session.open()
         await fulfillment(of: [delivered], timeout: 2)
         XCTAssertEqual(transcript, "Hello.")
+        XCTAssertEqual(audioFormat, "pcm_s16le")
         let samples = await session.totalSamples
         XCTAssertEqual(samples, 16_000, "The first words and final tail must be sent")
     }

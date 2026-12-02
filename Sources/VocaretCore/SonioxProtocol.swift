@@ -24,6 +24,35 @@ enum SonioxRegion: String, CaseIterable, Sendable {
 }
 
 struct SonioxConfiguration: Sendable {
+    enum AudioFormat: String, Sendable {
+        case float32 = "pcm_f32le"
+        case signed16 = "pcm_s16le"
+
+        var bytesPerSample: Int {
+            switch self {
+            case .float32: MemoryLayout<Float>.size
+            case .signed16: MemoryLayout<Int16>.size
+            }
+        }
+
+        func encode(_ samples: [Float]) -> Data {
+            switch self {
+            case .float32:
+                let bits = samples.map { $0.bitPattern.littleEndian }
+                return bits.withUnsafeBytes { Data($0) }
+            case .signed16:
+                let integers = samples.map { sample -> Int16 in
+                    guard sample.isFinite else { return 0 }
+                    let clipped = min(max(sample, -1), 1)
+                    let scaled = Int((clipped * 32_768).rounded())
+                    return Int16(clamping: scaled).littleEndian
+                }
+                return integers.withUnsafeBytes { Data($0) }
+            }
+        }
+    }
+
+    static let sampleRate = 16_000
     static let model = "stt-rt-v6"
     // Soniox's supported ISO codes; unsupported macOS preferences must not
     // turn an otherwise valid stream into a configuration error.
@@ -44,6 +73,7 @@ struct SonioxConfiguration: Sendable {
     let terms: [String]
     let languageHintsStrict: Bool
     let enableSpeakerDiarization: Bool
+    let audioFormat: AudioFormat
 
     init(
         apiKey: String,
@@ -51,7 +81,8 @@ struct SonioxConfiguration: Sendable {
         languageHints: [String],
         terms: [String],
         enableSpeakerDiarization: Bool = false,
-        languageHintsStrict: Bool? = nil
+        languageHintsStrict: Bool? = nil,
+        audioFormat: AudioFormat = .float32
     ) {
         self.apiKey = apiKey
         self.region = region
@@ -59,13 +90,14 @@ struct SonioxConfiguration: Sendable {
         self.terms = terms
         self.languageHintsStrict = languageHintsStrict ?? !languageHints.isEmpty
         self.enableSpeakerDiarization = enableSpeakerDiarization
+        self.audioFormat = audioFormat
     }
 
     func data() throws -> Data {
         try JSONEncoder().encode(WireConfiguration(
             model: Self.model,
-            audioFormat: "pcm_f32le",
-            sampleRate: 16_000,
+            audioFormat: audioFormat.rawValue,
+            sampleRate: Self.sampleRate,
             numChannels: 1,
             languageHints: languageHints,
             languageHintsStrict: languageHintsStrict,

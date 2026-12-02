@@ -197,7 +197,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         defer { deadline.cancel() }
 
         do {
-            try await writer.send(.binary(Self.pcmData(samples)))
+            try await writer.send(.binary(configuration.audioFormat.encode(samples)))
             sentSamples += samples.count
         } catch {
             if case .failure(let terminalError) = terminalResult { throw terminalError }
@@ -224,7 +224,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     private var coveredTranscript: String? {
         guard requestedEndOfStream, sentSamples > 0 else { return nil }
         // Round up: a fractional millisecond of outgoing audio is still audio.
-        let requiredMilliseconds = (sentSamples + 15) / 16
+        let samplesPerMillisecond = SonioxConfiguration.sampleRate / 1_000
+        let requiredMilliseconds = (sentSamples - 1) / samplesPerMillisecond + 1
         guard finalAudioMS >= requiredMilliseconds else { return nil }
         return accumulator.fullyCommittedText
     }
@@ -269,7 +270,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
                 requestedEndOfStream = true
                 try await writer.send(.text(""))
             } else {
-                try await writer.send(.binary(Data(count: 3_200 * MemoryLayout<Float>.size)))
+                let silenceBytes = SonioxConfiguration.sampleRate / 5 * configuration.audioFormat.bytesPerSample
+                try await writer.send(.binary(Data(count: silenceBytes)))
                 try await writer.send(.text(#"{"type":"finalize"}"#))
             }
         } catch {
@@ -406,10 +408,5 @@ actor SonioxTranscriber: LiveTranscriptionSession {
                 continuation.resume(throwing: error)
             }
         }
-    }
-
-    private static func pcmData(_ samples: [Float]) -> Data {
-        let littleEndianBits = samples.map { $0.bitPattern.littleEndian }
-        return littleEndianBits.withUnsafeBytes { Data($0) }
     }
 }

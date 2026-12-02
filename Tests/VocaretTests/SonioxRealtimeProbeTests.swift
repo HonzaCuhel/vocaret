@@ -17,7 +17,7 @@ final class SonioxRealtimeProbeTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "com.jancuhel.vocaret"))
         let region = SonioxRegion(rawValue: SettingsStore(defaults: defaults).sonioxRegion) ?? .eu
         let session = SonioxTranscriber(configuration: .init(apiKey: key, region: region,
-            languageHints: ["cs", "en"], terms: [], languageHintsStrict: false),
+            languageHints: ["cs", "en"], terms: [], languageHintsStrict: false, audioFormat: .signed16),
             transport: NetworkSonioxTransport(), startTimeout: .seconds(5), audioSendTimeout: .seconds(2),
             endStreamOnFinish: true)
         let trace = CaptionTiming()

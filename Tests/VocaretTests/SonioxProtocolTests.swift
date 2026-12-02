@@ -30,6 +30,16 @@ final class SonioxProtocolTests: XCTestCase {
                        "wss://stt-rt.eu.soniox.com/transcribe-websocket")
     }
 
+    func testSigned16BitAudioIsLittleEndianAndClipsOutOfRangeSamples() throws {
+        let format = SonioxConfiguration.AudioFormat.signed16
+        let data = format.encode([-2, -1, -0.5, 0, 0.5, 1, 2, .nan, .infinity])
+        XCTAssertEqual(Array(data), [
+            0x00, 0x80, 0x00, 0x80, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x40,
+            0xFF, 0x7F, 0xFF, 0x7F, 0x00, 0x00, 0x00, 0x00
+        ])
+        XCTAssertEqual(format.encode([Float](repeating: 0.1, count: 1_600)).count, 3_200)
+    }
+
     func testUnrestrictedLanguageDetectionDoesNotEnableStrictHints() throws {
         let configuration = SonioxConfiguration(apiKey: "test", region: .eu, languageHints: [], terms: [])
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: configuration.data()) as? [String: Any])

@@ -141,7 +141,8 @@ Use **All supported languages** to remove a saved restriction. If the live
 connection fails, the panel reports it while microphone recording continues;
 the retained audio is transcribed locally after you release the shortcut.
 Dictation starts as soon as the microphone is ready, while Soniox connects in
-parallel. Up to 12 seconds of audio are buffered in 100 ms packets. Stalled
+parallel. Up to 12 seconds of audio are buffered in 100 ms packets. The
+dictation stream uses 16 kHz, 16-bit mono PCM. Stalled
 dictation sends time out after 2 seconds when the local backup is ready. With a compatible Nemotron model
 already cached and **Keep the speech model loaded** enabled, the app keeps that
 model ready across engine switches. If cloud captions lag, the panel continues

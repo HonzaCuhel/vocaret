@@ -337,7 +337,8 @@ public final class DictationController {
                 region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
                 languageHints: hints,
                 terms: Self.sonioxTerms(from: Vocabulary.shared.terms),
-                languageHintsStrict: !explicitHints.isEmpty
+                languageHintsStrict: !explicitHints.isEmpty,
+                audioFormat: .signed16
             )
             let session: any LiveTranscriptionSession
             if let makeLiveSession { session = makeLiveSession(configuration) }
