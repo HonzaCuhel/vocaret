@@ -96,6 +96,12 @@ final class SpeechPauseTests: XCTestCase {
         XCTAssertFalse(SpeechPause.covers(early.count, of: final))
     }
 
+    func testAudiblePartialFinalFrameRejectsEarlyTranscript() {
+        let early = speech(2.0) + silence(0.6)
+        XCTAssertFalse(SpeechPause.covers(early.count, of: early + speech(0.025)))
+        XCTAssertTrue(SpeechPause.covers(early.count, of: early + silence(0.025)))
+    }
+
     func testTrailingSilenceIsNilWithoutSpeech() {
         XCTAssertNil(SpeechPause.trailingSilence(in: silence(2.0)))
     }

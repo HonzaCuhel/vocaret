@@ -138,12 +138,20 @@ public enum SpeechPause {
         of finalSamples: [Float],
         sampleRate: Double = MicRecorder.whisperSampleRate
     ) -> Bool {
-        guard finalSamples.count >= speculatedCount else { return false }
-        let energies = frameEnergies(finalSamples, sampleRate: sampleRate)
-        guard let threshold = speechThreshold(energies) else { return true } // all silence
+        guard speculatedCount >= 0, finalSamples.count >= speculatedCount else { return false }
+        if speculatedCount == finalSamples.count { return true }
+
         let frameLength = max(1, Int(frameSeconds * sampleRate))
+        let energies = frameEnergies(finalSamples, sampleRate: sampleRate)
+        // Key release can leave part of a frame. Only inspect samples in that
+        // frame that arrived after the speculative transcript.
+        let partialStart = max(speculatedCount, energies.count * frameLength)
+        let partialTail = finalSamples[partialStart...]
+        let partialEnergy = (partialTail.reduce(Float.zero) { $0 + $1 * $1 }
+                             / Float(max(1, partialTail.count))).squareRoot()
+        let peakEnergy = max(energies.max() ?? 0, partialEnergy)
+        guard let threshold = speechThreshold(peakEnergy: peakEnergy) else { return true }
         let firstTailFrame = speculatedCount / frameLength
-        guard firstTailFrame < energies.count else { return true }
-        return !energies[firstTailFrame...].contains { $0 > threshold }
+        return partialEnergy <= threshold && !energies[firstTailFrame...].contains { $0 > threshold }
     }
 }
