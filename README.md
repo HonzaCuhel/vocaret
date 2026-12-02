@@ -70,18 +70,26 @@ YouTube needs browser Automation and JavaScript permissions. See
   Czech, English, German, and other languages supported by the selected engine.
 - **Local or live** — use local Whisper/Parakeet, or bring a Soniox key for live
   words with automatic local fallback.
-- **Meeting transcription** — `⌃⌥M` captures microphone and system audio as
-  `Me` / `Them`, without a virtual audio driver. Local transcription runs during
-  the call, with live speaker-labelled passages in the Meetings window.
-- **Useful extras** — optional local Qwen or GPT-5 nano cleanup, searchable history, speaking
-  metrics, meeting summaries, and automatic Spotify/Music/YouTube pause and resume.
+- **Meeting transcription** — `⌃⌥M` captures microphone and system audio without
+  a virtual audio driver. With Soniox selected, continuous streams identify
+  individual voices as `Call · Speaker 1`, `Call · Speaker 2`, and separate
+  microphone speakers. Local Whisper/Parakeet distinguish `Me` / `Them` by source.
+  The Meetings window follows live speaker-labelled passages.
+- **Meeting notes** — choose local Qwen or GPT-5 nano for optional notes.
+  GPT-5 nano uses the OpenAI API. Notes contain a summary, decisions, action items and open questions,
+  alongside the complete available transcript. Provider errors preserve the raw
+  transcript and clearly label incomplete notes.
+- **Useful extras** — searchable history, speaking metrics, meeting summaries,
+  and automatic Spotify/Music/YouTube pause and resume.
 - **Focused overlay** — see microphone level and the latest three live lines,
   including long sentences without punctuation. The complete transcript is
   preserved for insertion and history.
 
 Whisper, Parakeet, and Qwen through llama.cpp run locally. Soniox is an explicit
-opt-in for live audio; GPT-5 nano is a separate opt-in that receives transcript
-text for formatting. See [PRIVACY.md](PRIVACY.md) for the exact data flow.
+opt-in for live dictation and meeting audio; GPT-5 nano is a separate opt-in that
+receives meeting transcript text for optional notes. See [PRIVACY.md](PRIVACY.md)
+for the exact data flow. Speaker numbers belong to a single meeting and audio
+source; they do not identify real names or track voices between meetings.
 
 ## Requirements
 
@@ -91,6 +99,8 @@ text for formatting. See [PRIVACY.md](PRIVACY.md) for the exact data flow.
 - ~1.6 GB for the default speech model; ~2.4 GB more for optional cleanup
 
 ## Install
+
+The source includes meeting improvements newer than the published 0.2.2 download below.
 
 Download the [Vocaret 0.2.2 Apple Silicon DMG](https://github.com/HonzaCuhel/vocaret/releases/download/v0.2.2/Vocaret-0.2.2-macOS-arm64.dmg)
 from the [release page](https://github.com/HonzaCuhel/vocaret/releases/tag/v0.2.2).
@@ -164,27 +174,35 @@ connection fails, the panel reports it while microphone recording continues;
 the retained audio is transcribed locally after you release the shortcut.
 Stalled audio sends time out after 10 seconds, and finalization after 5 seconds.
 
-### AI cleanup
+### Floating panel
 
-In **Settings → AI cleanup**, enable dictation cleanup and choose:
+The dictation shortcut always opens a compact, non-activating recorder with live
+text. It shows processing while speech recognition finishes and closes as soon
+as text is inserted or copied. Escape or the close button cancels. There are no
+assistant tabs, model controls or overlay-visibility switches in this flow.
+The separate companion remains available from the menu.
 
-- **Local Qwen3 4B** — private and offline; run `scripts/setup_llm.sh` first.
-- **GPT-5 nano** — paste your OpenAI API key for fast cloud formatting. Audio
-  is never sent to OpenAI, responses use `store: false`, and failures fall back
-  to the original transcript. See the provider’s
-  [model page](https://developers.openai.com/api/docs/models/gpt-5-nano) for pricing.
+### Immediate dictation and meeting notes
 
-Cleanup removes fillers, accidental repetition and abandoned starts in the
-spoken language. Explicit changes of mind replace the superseded detail:
-“The budget is 100 dollars, actually 30 dollars” becomes “The budget is 30 dollars.”
-Independent amounts, conditions and negations are preserved. This is model-based
-editing; check important details before sending the text.
+Normal dictation delivers the final speech transcript with local vocabulary
+corrections. It does not warm a local LLM or call OpenAI, including when a previous
+installation enabled AI cleanup. This removes the AI wait and preserves the
+recognizer's original wording. History, Copy Last and insertion share one result.
 
-History, **Copy Last**, the final preview and insertion use the same result after
-cleanup and personal spelling corrections. If formatting is unavailable or its
-output fails validation, the original transcript is retained with a visible
-notice and is not marked as AI formatted. GPT-5 nano uses low reasoning effort;
-its request timeout grows from 12 to 45 seconds with transcript length.
+Soniox uses `stt-rt-v6`. When automatic language detection has no explicit list,
+macOS preferred languages are sent as soft hints; other languages remain allowed.
+Explicit language choices stay restrictive. The cloud recovery WAV lives in a
+private temporary directory and is removed when the interaction ends, including
+cancellation. A crash may leave it until system cleanup.
+
+In **Settings → AI cleanup**, optional meeting notes can use local Qwen3 4B
+(`scripts/setup_llm.sh`) or GPT-5 nano. Dictation does not use that selector.
+Cancelling meeting processing keeps its audio for recovery.
+
+Meeting audio recovery reads and converts the WAV in 250 ms blocks. The raw
+audio buffer no longer grows with the file length; transcript text still grows
+with the conversation. The local notes model starts after recording finishes,
+so it does not occupy memory throughout the call.
 
 ## Meeting privacy
 
@@ -203,7 +221,7 @@ defaults write com.jancuhel.vocaret whisperModel openai_whisper-large-v3-v202409
 defaults write com.jancuhel.vocaret asrEngine parakeet   # or: whisper
 defaults write com.jancuhel.vocaret sonioxRegion eu      # or: us
 defaults write com.jancuhel.vocaret asrEngine soniox
-defaults write com.jancuhel.vocaret dictationCleanupModel gpt-5-nano # or: local
+defaults write com.jancuhel.vocaret dictationCleanupModel gpt-5-nano # meeting notes only; or: local
 defaults write com.jancuhel.vocaret autoLanguages -array de en
 defaults write com.jancuhel.vocaret keepRecordings -bool true
 defaults write com.jancuhel.vocaret keepDictationHistory -bool false
@@ -216,14 +234,15 @@ Restart Vocaret after changing defaults.
 
 - Beta DMG is ad-hoc signed, not notarized. No auto-update; rebuilt ad-hoc apps can require renewed permissions.
 - Tested on one Apple Silicon Mac, not broad hardware or macOS combinations.
-- Meeting labels are `Me` / `Them`, not full speaker diarization.
+- Local meeting labels identify the audio source; Soniox speaker IDs are scoped
+  to the meeting and track and may contain attribution errors.
 - Auto mode detects all engine-supported languages by default; set `autoLanguages`
   only when you want to restrict detection to a chosen set.
 - This is a personal project. Issues are welcome, but support is not guaranteed.
 
 ## Performance
 
-Meetings prepare the local speech model as recording starts and transcribe
+Local meetings prepare the speech model as recording starts and transcribe
 completed utterances during the call. Natural pauses release passages early;
 sustained speech is split into windows of at most 12 seconds. The final wait
 covers queued passages and optional local AI notes. On a slow machine or a cold
@@ -232,10 +251,11 @@ The Meetings library and selected document load off the UI thread.
 
 
 Warm Whisper dictation typically finishes in about one second; Parakeet is
-faster on clean speech. Soniox streams partial text; GPT-5 nano formats only
-after transcription. Both use network and paid API credit. For the lightest
+faster on clean speech. Soniox streams partial text and finalizes on release; dictation makes no
+additional formatting request. Soniox and optional OpenAI meeting notes use
+network and paid API credit. For the lightest
 local setup, use the 626 MB Whisper model, set `keepModelLoaded false`, and
-disable cleanup.
+leave AI meeting notes off.
 
 ## Uninstall
 
@@ -255,6 +275,10 @@ Microphone and System Audio Recording.
 
 ```bash
 swift test
+# Optional ten-minute synthetic meeting: cached model, native UI, no microphone or paid API
+VOCARET_MEETING_STRESS_TEST=1 swift test -c release --filter MeetingStressTests
+# Optional ten-minute Soniox client replay: synthetic transport and UI, no API calls
+VOCARET_SONIOX_STRESS_TEST=1 swift test -c release --filter SonioxMeetingStressTests
 swift build
 .build/debug/Vocaret --transcribe audio.wav [--language auto|cs|en|de|…]
 open -W -a ~/Applications/Vocaret.app --args --selftest all 8 --out /tmp/selftest.log

@@ -123,6 +123,8 @@ public final class RecorderModel: ObservableObject {
     /// Read on every frame; nil when nothing is recording.
     public var levelProvider: (() -> Float)?
 
+    @Published var insertWithoutFormatting: (() -> Void)?
+
     public init() {}
 
     /// Compatibility for callers that still treat the primary copy as one
@@ -137,6 +139,14 @@ public final class RecorderModel: ObservableObject {
     /// adds noise without helping the user; phase changes still show status.
     var presentedStatusText: String {
         phase == .recording && statusText == initialRecordingStatus ? "" : statusText
+    }
+
+    var compactStatusText: String {
+        if phase == .recording,
+           statusText == L("Live · Soniox") || statusText == L("Local transcription") {
+            return L("Listening…")
+        }
+        return statusText
     }
 
     var presentedPartialText: String {
@@ -166,6 +176,7 @@ public final class RecorderModel: ObservableObject {
     }
 
     func endInteraction() {
+        insertWithoutFormatting = nil
         statusText = ""
         hintText = ""
         partialText = ""
@@ -178,92 +189,74 @@ public struct RecorderPillView: View {
     @ObservedObject var model: RecorderModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let barCount = 7
+    private let barCount = 5
 
     public init(model: RecorderModel) { self.model = model }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 9) {
-                indicator
-                    .frame(width: 36, height: 22)
-
-                if !model.presentedStatusText.isEmpty {
-                    Text(model.presentedStatusText)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 10)
-
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                indicator.frame(width: 30, height: 22)
+                Text(model.compactStatusText)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 if model.phase == .recording, let startedAt = model.startedAt {
                     TimelineView(.periodic(from: startedAt, by: 1)) { context in
                         Text(Self.clock(context.date.timeIntervalSince(startedAt)))
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
+                            .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
                 }
-
-                if !model.hintText.isEmpty {
-                    Text(model.hintText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                if model.phase == .recording || model.phase == .transcribing {
+                    Button { CompanionModel.shared.cancelRecording?() } label: {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(L("Cancel recording"))
+                    .accessibilityLabel(L("Cancel recording"))
                 }
             }
-
             if !model.partialText.isEmpty {
-                RecorderTranscriptView(
-                    transcript: model.partialText,
-                    width: 496,
-                    font: .systemFont(ofSize: 17, weight: .medium),
-                    lineLimit: 4,
-                    alignment: model.centersPresentedPartialText ? .center : .left
-                )
+                RecorderTranscriptView(transcript: model.partialText, width: 388,
+                    font: .systemFont(ofSize: 15, weight: .medium), lineLimit: 3)
+            }
+            if !model.hintText.isEmpty {
+                Text(model.hintText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(width: 528, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(.white.opacity(0.10))
-        )
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        .padding(.vertical, 13)
+        .frame(width: 420, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
     @ViewBuilder private var indicator: some View {
         switch model.phase {
         case .recording:
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: reduceMotion)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
                 let level = CGFloat(model.levelProvider?() ?? 0)
                 let t = context.date.timeIntervalSinceReferenceDate
                 HStack(alignment: .center, spacing: 3) {
                     ForEach(0..<barCount, id: \.self) { index in
                         Capsule(style: .continuous)
-                            .fill(Color.red.gradient)
-                            .frame(width: 4, height: barHeight(index: index, level: level, time: t))
+                            .fill(Color.accentColor)
+                            .frame(width: 3, height: barHeight(index: index, level: level, time: t))
                     }
                 }
-                .frame(width: 36, height: 22)
+                .frame(width: 30, height: 22)
             }
             .accessibilityLabel(L("Recording"))
         case .transcribing:
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 3) {
-                    ForEach(0..<barCount, id: \.self) { index in
-                        let phase = sin(t * 3.2 + Double(index) * 0.55)
-                        Capsule(style: .continuous)
-                            .fill(Color.accentColor.gradient)
-                            .frame(width: 4, height: 6 + 8 * CGFloat(phase * 0.5 + 0.5))
-                    }
-                }
-                .frame(width: 36, height: 22)
-            }
-            .accessibilityLabel(L("Transcribing"))
+            ProgressView().controlSize(.small)
+                .accessibilityLabel(L("Transcribing"))
         case .message, .hidden:
             Image(systemName: "mic.fill")
                 .font(.system(size: 14, weight: .semibold))

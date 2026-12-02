@@ -15,19 +15,39 @@ public final class HUD {
 
     var isPanelVisible: Bool { panel?.isVisible == true }
 
+    private(set) var isCompactRecorder = false
+    var panelSize: NSSize { panel?.frame.size ?? .zero }
+
     private var panel: NSPanel?
-    private var hosting: NSHostingView<CompanionView>?
+    private var hosting: NSHostingView<AnyView>?
     private var idleDismissal: DispatchWorkItem?
     private var pointerInside = false
     private var persistentText: String?
     private var generation = 0
+    private var interactionHidden = false
 
     private init() {}
+
+    /// A hotkey interaction always has feedback, independent of legacy
+    /// companion visibility. No assistant/model settings are constructed here.
+    func beginDictation(status: String, hint: String) {
+        isCompactRecorder = true
+        hosting?.rootView = makeContentView()
+        beginPreparing(status: status, hint: hint)
+    }
+
+    func makeContentView() -> AnyView {
+        if isCompactRecorder {
+            return AnyView(RecorderPillView(model: model))
+        }
+        return AnyView(CompanionView(recorder: model, companion: .shared, app: .shared))
+    }
 
     // MARK: - Recording lifecycle (drives the animation)
 
     /// Enter the recording phase; `level` is polled every frame.
-    public func beginRecording(status: String, hint: String, level: @escaping () -> Float) {
+    public func beginRecording(status: String, hint: String, reopen: Bool = true, level: @escaping () -> Float) {
+        if reopen { interactionHidden = false }
         model.beginRecording(status: status, hint: hint)
         model.levelProvider = level
         model.startedAt = Date()
@@ -40,6 +60,12 @@ public final class HUD {
         model.beginTranscribing(status: status, hint: hint)
         persistentText = status
         present()
+    }
+
+    func beginPreparing(status: String, hint: String) {
+        interactionHidden = false
+        model.endInteraction()
+        beginTranscribing(status: status, hint: hint)
     }
 
     // MARK: - Messages
@@ -61,7 +87,9 @@ public final class HUD {
     /// Replaceable live recognition text shown below the persistent status.
     public func updatePartial(_ text: String) {
         guard model.phase == .recording || model.phase == .transcribing else { return }
-        model.partialText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard model.partialText != trimmed else { return }
+        model.partialText = trimmed
         layout()
     }
 
@@ -73,6 +101,7 @@ public final class HUD {
     /// Show a transient message and then hide. A flash always ENDS the current
     /// interaction, so it clears the persistent message rather than restoring it.
     public func flash(_ text: String, seconds: TimeInterval = 2.5) {
+        let completedCapture = model.phase == .recording || model.phase == .transcribing
         persistentText = nil
         model.endInteraction()
         model.levelProvider = nil
@@ -82,7 +111,7 @@ public final class HUD {
         let shownGeneration = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             guard let self, self.generation == shownGeneration else { return }
-            self.hide()
+            self.hide(immediately: completedCapture)
         }
     }
 
@@ -94,18 +123,34 @@ public final class HUD {
         model.startedAt = nil
         model.endInteraction()
         model.phase = .hidden
-        guard !immediately, SettingsStore.shared.showHUD else { dismissCompanion(); return }
+        guard !immediately, !isCompactRecorder, SettingsStore.shared.showHUD else {
+            dismissCompanion()
+            isCompactRecorder = false
+            return
+        }
         scheduleIdleDismissal()
     }
 
     func showCompanion() {
+        guard !isCompactRecorder || model.phase == .hidden else { return }
+        isCompactRecorder = false
+        hosting?.rootView = makeContentView()
         SettingsStore.shared.showHUD = true
+        interactionHidden = false
         present()
+    }
+
+    /// Hide this interaction without disabling feedback for the next recording.
+    func hideCompanion() {
+        interactionHidden = true
+        dismissCompanion()
     }
 
     func dismissCompanion() {
         idleDismissal?.cancel()
+        pointerInside = false
         panel?.orderOut(nil)
+        hosting?.rootView = AnyView(EmptyView())
     }
 
     func resizeCompanion() {
@@ -132,8 +177,15 @@ public final class HUD {
     }
 
     private func present() {
-        guard SettingsStore.shared.showHUD else { return }
+        guard (isCompactRecorder || SettingsStore.shared.showHUD), !interactionHidden else { return }
         if panel == nil { build() }
+        else if panel?.isVisible != true { hosting?.rootView = makeContentView() }
+        (panel as? CompanionPanel)?.allowsKeyFocus = !isCompactRecorder
+        if isCompactRecorder, panel?.isKeyWindow == true {
+            // Changing eligibility does not revoke focus already held by an
+            // editing companion. Order it out before presenting the recorder.
+            panel?.orderOut(nil)
+        }
         generation += 1
         layout()
         panel?.orderFrontRegardless()
@@ -147,6 +199,7 @@ public final class HUD {
             backing: .buffered,
             defer: true
         )
+        panel.allowsKeyFocus = !isCompactRecorder
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -156,7 +209,7 @@ public final class HUD {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
 
-        let hosting = NSHostingView(rootView: CompanionView(recorder: model, companion: .shared, app: .shared))
+        let hosting = NSHostingView(rootView: makeContentView())
         hosting.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()
         container.addSubview(hosting)
@@ -173,6 +226,14 @@ public final class HUD {
         guard let panel else { return }
         let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
         guard let screenFrame = screen?.visibleFrame else { return }
+        if isCompactRecorder {
+            let transcriptHeight = RecorderTranscriptPresentation.presentation(model.partialText, width: 388,
+                font: .systemFont(ofSize: 15, weight: .medium), lineLimit: 3).height
+            let size = NSSize(width: min(420, screenFrame.width), height: max(86, min(176, transcriptHeight + 86)))
+            let origin = NSPoint(x: screenFrame.midX - size.width / 2, y: screenFrame.minY + 54)
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            return
+        }
         let companion = CompanionModel.shared
         let expanded = companion.expanded || companion.mode != .dictation || companion.editingMemory
         let fittingHeight = hosting?.fittingSize.height ?? 0
@@ -188,6 +249,7 @@ public final class HUD {
 }
 
 private final class CompanionPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    var allowsKeyFocus = true
+    override var canBecomeKey: Bool { allowsKeyFocus }
     override var canBecomeMain: Bool { false }
 }

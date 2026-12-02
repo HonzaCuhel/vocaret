@@ -3,6 +3,15 @@ import XCTest
 @testable import VocaretCore
 
 final class SonioxUsageTests: XCTestCase {
+    func testUsageIncludesOldAndNewRealtimeModelsAfterUpgrade() async throws {
+        let data = Data(#"{"total":{"model":null,"total_cost_usd":"9","total_num_requests":9,"total_input_audio_duration_ms":9000},"models":[{"model":"stt-rt-v5","total_cost_usd":"0.12","total_num_requests":2,"total_input_audio_duration_ms":2000},{"model":"stt-rt-v6","total_cost_usd":"0.34","total_num_requests":3,"total_input_audio_duration_ms":3000},{"model":"stt-async-v6","total_cost_usd":"8.54","total_num_requests":4,"total_input_audio_duration_ms":4000}]}"#.utf8)
+        let usage = try await SonioxUsageClient(transport: FakeSonioxUsageTransport(data: data, statusCode: 200))
+            .fetchCurrentMonth(apiKey: "test", region: .us)
+        XCTAssertEqual(usage.costUSD, Decimal(string: "0.46"))
+        XCTAssertEqual(usage.requestCount, 5)
+        XCTAssertEqual(usage.audioDurationMilliseconds, 5_000)
+    }
+
     func testFetchesExactRealtimeSpendForCurrentUTCMonthFromEUProject() async throws {
         let response = """
         {

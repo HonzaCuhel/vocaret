@@ -3,7 +3,7 @@ import XCTest
 @testable import VocaretCore
 
 final class SonioxProtocolTests: XCTestCase {
-    func testConfigurationUsesRealtimeV5Float16kAndVocabularyTerms() throws {
+    func testConfigurationUsesRealtimeV6Float16kAndVocabularyTerms() throws {
         let configuration = SonioxConfiguration(
             apiKey: "secret",
             region: .eu,
@@ -15,7 +15,7 @@ final class SonioxProtocolTests: XCTestCase {
             JSONSerialization.jsonObject(with: configuration.data()) as? [String: Any]
         )
         XCTAssertEqual(object["api_key"] as? String, "secret")
-        XCTAssertEqual(object["model"] as? String, "stt-rt-v5")
+        XCTAssertEqual(object["model"] as? String, "stt-rt-v6")
         XCTAssertEqual(object["audio_format"] as? String, "pcm_f32le")
         XCTAssertEqual(object["sample_rate"] as? Int, 16_000)
         XCTAssertEqual(object["num_channels"] as? Int, 1)

@@ -24,21 +24,55 @@ enum SonioxRegion: String, CaseIterable, Sendable {
 }
 
 struct SonioxConfiguration: Sendable {
+    static let model = "stt-rt-v6"
+    // Soniox's supported ISO codes; unsupported macOS preferences must not
+    // turn an otherwise valid stream into a configuration error.
+    static func preferredLanguageHints(_ identifiers: [String]) -> [String] {
+        let supported = Set("af sq ar az eu be bn bs bg ca zh hr cs da nl en et fi fr gl de el gu he hi hu id it ja kn kk ko lv lt mk ms ml mr no fa pl pt pa ro ru sr sk sl es sw sv tl ta te th tr uk ur vi cy".split(separator: " ").map(String.init))
+        var hints: [String] = []
+        for identifier in identifiers {
+            let code = identifier.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
+            guard supported.contains(code), !hints.contains(code) else { continue }
+            hints.append(code)
+        }
+        return hints
+    }
+
     let apiKey: String
     let region: SonioxRegion
     let languageHints: [String]
     let terms: [String]
+    let languageHintsStrict: Bool
+    let enableSpeakerDiarization: Bool
+
+    init(
+        apiKey: String,
+        region: SonioxRegion,
+        languageHints: [String],
+        terms: [String],
+        enableSpeakerDiarization: Bool = false,
+        languageHintsStrict: Bool? = nil
+    ) {
+        self.apiKey = apiKey
+        self.region = region
+        self.languageHints = languageHints
+        self.terms = terms
+        self.languageHintsStrict = languageHintsStrict ?? !languageHints.isEmpty
+        self.enableSpeakerDiarization = enableSpeakerDiarization
+    }
 
     func data() throws -> Data {
         try JSONEncoder().encode(WireConfiguration(
             apiKey: apiKey,
-            model: "stt-rt-v5",
+            model: Self.model,
             audioFormat: "pcm_f32le",
             sampleRate: 16_000,
             numChannels: 1,
             languageHints: languageHints,
-            languageHintsStrict: !languageHints.isEmpty,
+            languageHintsStrict: languageHintsStrict,
             enableLanguageIdentification: true,
+            enableEndpointDetection: enableSpeakerDiarization ? nil : true,
+            enableSpeakerDiarization: enableSpeakerDiarization,
             context: Context(terms: terms)
         ))
     }
@@ -52,6 +86,8 @@ struct SonioxConfiguration: Sendable {
         let languageHints: [String]
         let languageHintsStrict: Bool
         let enableLanguageIdentification: Bool
+        let enableEndpointDetection: Bool?
+        let enableSpeakerDiarization: Bool
         let context: Context
 
         enum CodingKeys: String, CodingKey {
@@ -62,7 +98,9 @@ struct SonioxConfiguration: Sendable {
             case numChannels = "num_channels"
             case languageHints = "language_hints"
             case languageHintsStrict = "language_hints_strict"
+            case enableEndpointDetection = "enable_endpoint_detection"
             case enableLanguageIdentification = "enable_language_identification"
+            case enableSpeakerDiarization = "enable_speaker_diarization"
             case context
         }
     }
@@ -76,11 +114,17 @@ struct SonioxToken: Decodable, Equatable, Sendable {
     let text: String
     let isFinal: Bool
     let language: String?
+    let speaker: String?
+    let startMS: Double?
+    let endMS: Double?
 
     enum CodingKeys: String, CodingKey {
         case text
         case isFinal = "is_final"
         case language
+        case speaker
+        case startMS = "start_ms"
+        case endMS = "end_ms"
     }
 }
 

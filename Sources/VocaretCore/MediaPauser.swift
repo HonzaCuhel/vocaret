@@ -32,10 +32,23 @@ public final class MediaPauser: @unchecked Sendable {
     private var pausedBrowsers: [Player] = []
     private var pauseActive = false
 
+    private var suppliedPlayers: (@Sendable () -> [Player])?
+    private var suppliedPermission: (@Sendable (Player) -> OSStatus)?
+    private var suppliedScript: (@Sendable (String) -> String?)?
+
     public init() {}
+
+    init(runningApps: @escaping @Sendable () -> [Player],
+         permission: @escaping @Sendable (Player) -> OSStatus,
+         execute: @escaping @Sendable (String) -> String?) {
+        suppliedPlayers = runningApps
+        suppliedPermission = permission
+        suppliedScript = execute
+    }
 
     /// Players that are running right now (never launches anything).
     private func runningMediaApps() -> [Player] {
+        if let suppliedPlayers { return suppliedPlayers() }
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         return (Self.knownPlayers + BrowserMediaScripts.browsers).filter { running.contains($0.bundleID) }
     }
@@ -73,6 +86,7 @@ public final class MediaPauser: @unchecked Sendable {
     /// noErr = granted, errAEEventWouldRequireUserConsent = macOS has not asked
     /// yet, errAEEventNotPermitted = denied.
     func automationStatus(_ player: Player) -> OSStatus {
+        if let suppliedPermission { return suppliedPermission(player) }
         // Keep the descriptor alive: `aeDesc` is an interior pointer, and the
         // temporary would be released before the AEDesc is read.
         let descriptor = NSAppleEventDescriptor(bundleIdentifier: player.bundleID)
@@ -245,6 +259,7 @@ public final class MediaPauser: @unchecked Sendable {
     /// Runs AppleScript in an `osascript` child (attributed to Vocaret for TCC).
     /// Returns stdout, or nil on any error (including a denied permission).
     private func run(_ source: String) -> String? {
+        if let suppliedScript { return suppliedScript(source) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", source]

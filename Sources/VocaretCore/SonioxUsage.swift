@@ -109,15 +109,18 @@ struct SonioxUsageClient: Sendable {
             throw SonioxUsageError.invalidResponse
         }
 
-        let realtime = response.models.first { $0.model == "stt-rt-v5" }
-        let costText = realtime?.totalCostUSD ?? "0"
-        guard let cost = Decimal(string: costText, locale: Locale(identifier: "en_US_POSIX")) else {
-            throw SonioxUsageError.invalidResponse
+        let realtime = response.models.filter { $0.model?.hasPrefix("stt-rt-") == true }
+        var cost = Decimal.zero
+        for entry in realtime {
+            guard let amount = Decimal(string: entry.totalCostUSD, locale: Locale(identifier: "en_US_POSIX")) else {
+                throw SonioxUsageError.invalidResponse
+            }
+            cost += amount
         }
         return SonioxUsageSnapshot(
             costUSD: cost,
-            requestCount: realtime?.totalNumRequests ?? 0,
-            audioDurationMilliseconds: realtime?.totalInputAudioDurationMS ?? 0,
+            requestCount: realtime.reduce(0) { $0 + $1.totalNumRequests },
+            audioDurationMilliseconds: realtime.reduce(0) { $0 + $1.totalInputAudioDurationMS },
             periodStart: start,
             updatedAt: now
         )
