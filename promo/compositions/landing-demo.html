@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280,height=720">
+  <title>Vocaret · Dictation and meetings</title>
+  <script src="assets/vendor/gsap.min.js"></script>
+  <style>
+    @font-face {
+      font-family: Barlow;
+      src: url("assets/fonts/barlow-condensed-700.ttf");
+      font-weight: 700;
+      font-display: block;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #161329; color: #f4f0fc; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    #landing-demo { position: relative; width: 1280px; height: 720px; overflow: hidden; }
+    .clip { position: absolute; inset: 0; }
+    .background {
+      background-color: #211b37;
+      background-image: radial-gradient(ellipse at 50% 66%, #423266, transparent 74%);
+    }
+    .scene { display: flex; flex-direction: column; gap: 16px; padding: 116px 108px 92px; }
+    .running {
+      z-index: 2;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: 36px 56px;
+      pointer-events: none;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 26px; font-weight: 680; }
+    .brand img { width: 42px; height: 42px; }
+    .preview { align-self: flex-end; color: #d1c8e6; font-size: 20px; }
+    .label { margin: 0; color: #e4d6ff; font-size: 26px; font-weight: 650; }
+    .stage {
+      background: #fcf9ff;
+      color: #242031;
+      border: 2px solid #cbbce5;
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow: 0 24px 64px rgb(18 11 28 / 32%);
+    }
+    .toolbar {
+      background: #efe9f7;
+      border-bottom: 2px solid #e5dcec;
+      color: #514461;
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      padding: 17px 30px;
+      font-size: 22px;
+      font-weight: 680;
+    }
+    .dots { display: flex; gap: 8px; }
+    .dots i { display: block; width: 11px; height: 11px; border-radius: 50%; background: #a69bb4; }
+    .document { padding: 30px 40px 40px; min-height: 236px; }
+    h1, h2 { font-family: Barlow, -apple-system, sans-serif; font-size: 63px; line-height: 1; margin: 0 0 20px; }
+    .document p { min-height: 1.38em; color: #332b43; font-size: 36px; line-height: 1.38; margin: 0; }
+    .recorder {
+      margin-top: -32px;
+      align-self: center;
+      width: 720px;
+      position: relative;
+      background: #201a2d;
+      border: 2px solid #726487;
+      border-radius: 28px;
+      padding: 21px 30px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 18px 44px rgb(15 11 24 / 46%);
+    }
+    .recorder-meta { display: flex; align-items: center; gap: 10px; color: #f7f0ff; font-size: 22px; font-weight: 650; }
+    .recording { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 50%; background: #ff7487; }
+    .wave { margin-left: auto; display: flex; align-items: center; gap: 7px; }
+    .wave i { display: block; border-radius: 5px; background: #d5b9ff; width: 7px; }
+    .wave i:nth-child(1) { height: 10px; }
+    .wave i:nth-child(2) { height: 21px; }
+    .wave i:nth-child(3) { height: 30px; }
+    .wave i:nth-child(4) { height: 18px; }
+    .wave i:nth-child(5) { height: 12px; }
+    .current { margin: 0; color: #ede6f7; font-size: 25px; line-height: 1.2; }
+    #inserted { display: none; }
+    #insert-action, #spoken-first, #spoken-last { visibility: hidden; opacity: 0; }
+    .cursor { display: inline-block; width: 3px; height: 35px; vertical-align: -4px; margin-left: 3px; background: #7248c6; }
+    .gesture { display: grid; }
+    .gesture .keyboard { grid-area: 1 / 1; }
+    .keyboard {
+      margin-top: 5px;
+      text-align: center;
+      font-size: 24px;
+      color: #e5d9f4;
+      font-weight: 570;
+    }
+    .meeting { padding: 27px 37px 32px; }
+    .meeting-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .meeting-head h2 { margin: 0; }
+    .meeting-head span { color: #68435d; font-size: 23px; font-weight: 680; }
+    .meeting-head .recording { margin-right: 7px; background: #b42550; }
+    .turn {
+      display: grid;
+      grid-template-columns: 80px 72px 1fr;
+      gap: 16px;
+      padding-block: 12px;
+      border-top: 2px solid #e9e1f0;
+      align-items: baseline;
+      font-size: 25px;
+    }
+    .turn time { color: #655972; font-variant-numeric: tabular-nums; }
+    .turn strong { color: #6744a3; }
+    .turn p { margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="landing-demo" data-composition-id="landing-demo" data-start="0" data-duration="16" data-width="1280" data-height="720">
+    <div class="clip background" id="background" data-start="0" data-duration="16" data-track-index="0"></div>
+    <div class="clip running" id="running" data-start="0" data-duration="16" data-track-index="1">
+      <div class="brand"><img src="assets/icon.png" alt="">Vocaret</div>
+      <div class="preview">Simulated workflow</div>
+    </div>
+    <section class="clip scene" id="dictation" data-start="0" data-duration="8" data-track-index="2">
+      <p class="label">Dictation</p>
+      <div class="stage">
+        <div class="toolbar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> Your notes</div>
+        <div class="document">
+          <h1>Project update</h1>
+          <p><span id="inserted">I’ll send the updated brief tomorrow.</span><i id="cursor" class="cursor"></i></p>
+        </div>
+      </div>
+      <div class="recorder" id="recorder">
+        <div class="recorder-meta"><span class="recording"></span>Listening<span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
+        <p class="current"><span id="spoken-first">I’ll send the updated</span><span id="spoken-last"> brief tomorrow.</span></p>
+      </div>
+      <div class="gesture">
+        <div class="keyboard" id="hold-action">Hold ⌃⌥D and speak</div>
+        <div class="keyboard" id="insert-action">Release to insert at the cursor</div>
+      </div>
+    </section>
+    <section class="clip scene" id="meetings" data-start="8" data-duration="8" data-track-index="2">
+      <p class="label">Meeting transcription</p>
+      <div class="stage">
+        <div class="toolbar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> Vocaret Meetings</div>
+        <div class="meeting">
+          <div class="meeting-head"><h2>Project check-in</h2><span><i class="recording"></i> Recording</span></div>
+          <div class="turn" id="turn-one"><time>00:09</time><strong>Me</strong><p>Let’s keep the first release simple.</p></div>
+          <div class="turn" id="turn-two"><time>00:15</time><strong>Them</strong><p>I’ll check the install steps.</p></div>
+          <div class="turn" id="turn-three"><time>00:24</time><strong>Me</strong><p>Great. I’ll update the demo.</p></div>
+        </div>
+      </div>
+      <div class="keyboard">⌃⌥M records your microphone and call audio</div>
+    </section>
+  </div>
+  <script>
+    const timeline = gsap.timeline({ paused: true });
+    timeline
+      .from("#recorder", { autoAlpha: 0, y: 18, duration: 0.4, ease: "power2.out" }, 0.3)
+      .to("#spoken-first", { autoAlpha: 1, duration: 0.2 }, 0.8)
+      .to("#spoken-last", { autoAlpha: 1, duration: 0.25 }, 2.1)
+      .fromTo(".wave i", { scaleY: 0.55 }, { scaleY: 1, yoyo: true, repeat: 9, stagger: 0.05, duration: 0.38, ease: "sine.inOut" }, 0.6)
+      .to("#hold-action, #recorder", { autoAlpha: 0, duration: 0.23 }, 4.8)
+      .set("#inserted", { display: "inline" }, 5.08)
+      .to("#insert-action", { autoAlpha: 1, duration: 0.18 }, 5.08)
+      .from("#meetings .stage", { autoAlpha: 0, y: 12, duration: 0.35, ease: "power2.out" }, 8)
+      .from("#turn-one", { autoAlpha: 0, y: 7, duration: 0.25 }, 8.6)
+      .from("#turn-two", { autoAlpha: 0, y: 7, duration: 0.25 }, 10.3)
+      .from("#turn-three", { autoAlpha: 0, y: 7, duration: 0.25 }, 12.4)
+      .set("#meetings", { clearProps: "willChange" }, 16);
+    window.__timelines = { "landing-demo": timeline };
+  </script>
+</body>
+</html>

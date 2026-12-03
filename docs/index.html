@@ -1,276 +1,119 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#080b12" />
-    <title>Vocaret — live dictation and meeting transcripts for Mac</title>
-    <meta
-      name="description"
-      content="Live dictation and meeting transcripts for Apple Silicon Macs. Use local speech recognition or connect Soniox. Open source."
-    />
-    <meta property="og:title" content="Vocaret — live dictation and meeting transcripts for Mac" />
-    <meta
-      property="og:description"
-      content="See what you say as you speak. Capture meetings locally or with Soniox."
-    />
-    <meta property="og:type" content="website" />
-    <meta
-      property="og:image"
-      content="https://honzacuhel.github.io/vocaret/assets/vocaret-recorder.png"
-    />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="icon" href="assets/icon.png" />
-    <link rel="stylesheet" href="styles.css" />
-    <script src="app.js" defer></script>
-  </head>
-  <body>
-    <a class="skip-link" href="#main">Skip to content</a>
-    <header class="site-header">
-      <a class="brand" href="#top"
-        ><img src="assets/icon.png" width="32" height="32" alt="" />Vocaret</a
-      >
-      <nav aria-label="Main">
-        <a href="#demo">Dictation</a><a href="#meetings">Meetings</a
-        ><a href="#engines">Engines</a><a href="#install">Install ↗</a>
-      </nav>
-    </header>
-    <main id="main">
-      <section class="hero" id="top" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <p class="eyebrow">Open-source menu bar app for Mac</p>
-          <h1 id="hero-title">VOCARET<span class="title-dot">.</span></h1>
-          <p class="hero-promise">Dictate anywhere <br />on your Mac.</p>
-          <p class="hero-summary">
-            See your words as you speak, insert them at the cursor, and follow
-            meeting transcripts live.
-          </p>
-          <div class="actions">
-            <a class="button primary" href="#install"
-              >Get Vocaret for Mac <span aria-hidden="true">↗</span></a
-            ><a class="text-link" href="#demo"
-              >See the recorder <span aria-hidden="true">↘</span></a
-            >
-          </div>
-          <p class="fine">Apple Silicon · macOS 14.4+ · Open source beta</p>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f9f6f1">
+  <title>Vocaret · Private dictation and meetings for Mac</title>
+  <meta name="description" content="Speak into any app and follow live meeting transcripts. Vocaret is an open-source menu bar app for Apple Silicon Macs.">
+  <meta property="og:title" content="Vocaret · Private dictation and meetings for Mac">
+  <meta property="og:description" content="See your words as you speak. Use local recognition or connect your own Soniox account.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://honzacuhel.github.io/vocaret/assets/vocaret-product-poster.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="frame site-header">
+    <a class="brand" href="./"><img src="assets/icon.png" width="34" height="34" alt="">Vocaret</a>
+    <nav aria-label="Main">
+      <a href="#demo">Demo</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/HonzaCuhel/vocaret">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="frame hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="context">Open source for macOS</p>
+        <h1 id="hero-title">Your voice,<br>in writing.</h1>
+        <p class="hero-summary">Speak into the app you’re using. Follow meetings as they happen. Keep the audio on your Mac with local recognition.</p>
+        <a class="button primary" href="#install">Get Vocaret for Mac <span aria-hidden="true">↓</span></a>
+        <p class="requirements">Apple Silicon <span aria-hidden="true">·</span> macOS 14.4 or later</p>
+      </div>
+
+      <figure class="demo" id="demo">
+        <div class="player">
+          <video id="demo-video" aria-label="Vocaret product demo" controls playsinline preload="none" poster="assets/vocaret-product-poster.jpg" width="1280" height="720">
+            <source src="assets/vocaret-product-demo.mp4" type="video/mp4">
+            <a href="assets/vocaret-product-demo.mp4">Watch the Vocaret demo (MP4)</a>
+          </video>
+          <button type="button" class="play-demo" hidden>Play demo</button>
         </div>
-        <div
-          class="spatial-stage"
-          data-stage
-          aria-label="Interactive illustrative preview of Vocaret"
-        >
-          <div class="orb-fallback" aria-hidden="true">
-            <div></div>
-            <i></i><i></i><i></i>
-          </div>
-          <canvas id="voice-space" aria-hidden="true"></canvas>
-          <div class="scene-caption">
-            <span class="eyebrow">Recording preview</span
-            ><span class="scene-status" data-scene-status
-              >Illustrative preview</span
-            >
-          </div>
-          <div class="glass-widget">
-            <div class="widget-top">
-              <span class="status-dot" aria-hidden="true"></span
-              ><span data-widget-state>Dictation</span
-              ><span class="widget-time" aria-hidden="true">00:12</span>
-            </div>
-            <p data-widget-copy>I’ll send the updated <br />report tomorrow.</p>
-            <div class="widget-bottom">
-              <span data-widget-detail>Hold ⌃⌥D · speak · release</span
-              ><span class="wave" aria-hidden="true">▂ ▅ ▇ ▃ ▆ ▂</span>
-            </div>
-          </div>
-          <div class="scene-controls">
-            <div
-              class="mode-switch"
-              role="group"
-              aria-label="Choose an illustrative preview"
-            >
-              <button type="button" data-mode="dictate" aria-pressed="true">
-                Dictate</button
-              ><button type="button" data-mode="meeting" aria-pressed="false">
-                Meeting</button
-              ><button type="button" data-mode="local" aria-pressed="false">
-                Local
-              </button>
-            </div>
-            <button
-              class="motion-toggle"
-              type="button"
-              data-motion
-              aria-pressed="false"
-              hidden
-            >
-              Pause motion
-            </button>
-          </div>
-          <p class="scene-disclaimer">
-            Interactive illustration · microphone stays off
-          </p>
+        <div class="chapters" role="group" aria-label="Play a demo chapter">
+          <a href="assets/vocaret-product-demo.mp4#t=0" data-chapter="0" aria-current="true">Dictation <span>0:00</span></a>
+          <a href="assets/vocaret-product-demo.mp4#t=8" data-chapter="8">Meetings <span>0:08</span></a>
         </div>
-      </section>
-      <section class="section dictation" id="demo" aria-labelledby="dictation-title">
-        <div class="section-heading">
+        <figcaption>
+          <p>16-second demo with simulated text.</p>
+          <details id="demo-transcript" class="demo-transcript">
+            <summary>Text version of the demo</summary>
+            <p><strong>Dictation.</strong> In a project document, the user holds <kbd>⌃⌥D</kbd> and says “I’ll send the updated brief tomorrow.” The floating bar shows the words. Releasing inserts the sentence into the document.</p>
+            <p><strong>Meetings.</strong> Press <kbd>⌃⌥M</kbd> to record the microphone and system audio. The transcript shows three timestamped turns. “Me” says “Let’s keep the first release simple.” “Them” replies “I’ll check the install steps.” “Me” says “Great. I’ll update the demo.”</p>
+          </details>
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="frame workflows" aria-label="Ways to use Vocaret">
+      <article>
+        <h2>Dictate anywhere.</h2>
+        <p>Hold <kbd>⌃⌥D</kbd> and speak. See a live caption, then release the shortcut to insert the text at your cursor.</p>
+      </article>
+      <article id="meetings">
+        <h2>Follow the conversation.</h2>
+        <p>Press <kbd>⌃⌥M</kbd> to capture both sides of a call. Follow timestamped passages and revisit the transcript afterwards.</p>
+      </article>
+      <article id="engines">
+        <h2>Choose where it runs.</h2>
+        <p>Use Nemotron or Parakeet on your Mac. Connect a paid Soniox account for cloud transcription and speaker labels within a track.</p>
+      </article>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="frame">
+        <header class="install-intro">
           <div>
-            <p class="eyebrow">Dictation</p>
-            <h2 id="dictation-title">See what you say.</h2>
+            <p class="context">Apple Silicon <span aria-hidden="true">·</span> macOS 14.4+</p>
+            <h2 id="install-title">Install Vocaret.</h2>
           </div>
-          <p>
-            Tap ⌃⌥D to start and tap again to finish, or hold the shortcut and
-            release when you’re done. The panel shows a voice waveform and
-            updates the transcript while you speak.
-          </p>
-        </div>
-        <figure>
-          <img
-            class="recorder-shot"
-            src="assets/vocaret-recorder.png"
-            width="896"
-            height="228"
-            alt="Vocaret’s floating recorder showing a live Czech caption and a blue voice waveform"
-          />
-          <figcaption>
-            When recognition finishes, Vocaret inserts the text or copies it to
-            the clipboard and closes the panel.
-          </figcaption>
-        </figure>
-      </section>
-      <section class="section meeting" id="meetings">
-        <div class="meeting-copy">
-          <p class="eyebrow">Meetings</p>
-          <h2>Follow the call <br />in real time.</h2>
-          <p>
-            Capture your microphone and system audio. Follow timestamped
-            passages using local transcription or optional Soniox.
-          </p>
-          <dl>
-            <div>
-              <dt>Both sides, in one place.</dt>
-              <dd>
-                Local mode labels your microphone and call audio separately. Soniox can also distinguish speakers.
-              </dd>
+          <p>Choose the prebuilt <code>.dmg</code> for a quick install or build from source for the features shown here.</p>
+        </header>
+        <div class="install-grid">
+          <article>
+            <h3>Download the release</h3>
+            <p>Open the Apple Silicon <code>.dmg</code>, drag Vocaret to Applications, and launch it. To update, download the latest release and replace Vocaret in Applications.</p>
+            <a class="button primary" href="https://github.com/HonzaCuhel/vocaret/releases/latest">Latest release <span aria-hidden="true">↗</span></a>
+            <p class="install-note">macOS may require approval under Privacy &amp; Security because the preview build is ad-hoc signed.</p>
+          </article>
+          <article>
+            <h3>Build from source</h3>
+            <p>Install Swift 6 or later via Xcode or the Command Line Tools.</p>
+            <div class="command">
+              <pre><code id="install-command">git clone https://github.com/HonzaCuhel/vocaret.git
+cd vocaret
+./scripts/build_app.sh --install</code></pre>
+              <button class="copy" type="button" data-copy="install-command" aria-label="Copy installation commands" hidden>Copy</button>
+              <p class="visually-hidden" id="copy-status" role="status"></p>
             </div>
-            <div>
-              <dt>Stay with the thought.</dt>
-              <dd>
-                Transcription runs during the call. Stopping finishes any
-                remaining passages.
-              </dd>
-            </div>
-            <div>
-              <dt>Find it again.</dt>
-              <dd>
-                Search saved meetings and copy the transcript when you need it.
-              </dd>
-            </div>
-          </dl>
-          <p class="fine">
-            Optional meeting notes can use a local model or OpenAI. Let
-            participants know before recording.
-          </p>
+            <p class="install-note">In an existing clone, run <code>git pull --ff-only</code> and <code>./scripts/build_app.sh --install</code> again to update.</p>
+          </article>
         </div>
-        <div class="meeting-visual">
-          <div class="meeting-label">
-            <span class="status-dot" aria-hidden="true"></span>LOCAL MEETING
-            <span>⌃⌥M</span>
-          </div>
-          <div class="turn">
-            <span>Me <small>00:12</small></span>
-            <p>Let’s keep the first release focused.</p>
-          </div>
-          <div class="turn">
-            <span>Them <small>00:18</small></span>
-            <p>Agreed. Capture the conversation. Keep the good ideas.</p>
-          </div>
-          <div class="turn">
-            <span>Me <small>00:26</small></span>
-            <p>We can pick up from here tomorrow.</p>
-          </div>
-          <div class="meeting-footer">
-            Illustrative transcript <span>On-device processing ↗</span>
-          </div>
-        </div>
-      </section>
-      <section class="section choices" id="engines">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">Speech recognition</p>
-            <h2>Local or cloud.</h2>
-          </div>
-          <p>
-            Choose a speech engine in Settings. Soniox uses your own API key.
-          </p>
-        </div>
-        <div class="choice-row">
-          <h3>Keep it on your Mac</h3>
-          <p>
-            Nemotron streams local dictation and releases its model after idle
-            time. Whisper and Parakeet are available for local recognition too.
-          </p>
-          <span>On device</span>
-        </div>
-        <div class="choice-row">
-          <h3>Connect when useful</h3>
-          <p>
-            Soniox streams dictation and meetings in your selected region.
-            Vocaret loads a local backup if dictation needs recovery.
-          </p>
-          <span>Your choice</span>
-        </div>
-        <div class="choice-row">
-          <h3>Let the music wait</h3>
-          <p>
-            Pause supported Spotify, Music and YouTube playback while recording,
-            then resume what Vocaret paused. Browser control requires Automation
-            and JavaScript-from-Apple-Events access.
-          </p>
-          <span>With permission</span>
-        </div>
-        <a
-          class="text-link privacy-link"
-          href="https://github.com/HonzaCuhel/vocaret/blob/main/PRIVACY.md"
-          >Read how your data is handled ↗</a
-        >
-      </section>
-      <section class="section install" id="install">
-        <p class="eyebrow">Installation</p>
-        <h2>Get Vocaret for Mac.</h2>
-        <p>Build the current version to try the features shown above.</p>
-        <a
-          class="button primary"
-          href="https://github.com/HonzaCuhel/vocaret#install"
-          >Build from source <span aria-hidden="true">↗</span></a
-        >
-        <p class="fine">macOS 14.4+ · Apple Silicon</p>
-        <a
-          class="text-link"
-          href="https://github.com/HonzaCuhel/vocaret/releases/download/v0.2.2/Vocaret-0.2.2-macOS-arm64.dmg"
-          >Download the earlier v0.2.2 DMG <span aria-hidden="true">↓</span></a
-        >
-        <details>
-          <summary>Before you install</summary>
-          <p>
-            The v0.2.2 DMG is ad-hoc signed and not notarized by Apple. macOS may
-            block opening it; review the release instructions before installing.
-            Microphone access is required for dictation, Accessibility for
-            inserting text, and Screen &amp; System Audio Recording for
-            meetings. Local speech models download separately.
-          </p>
-          <a
-            href="https://github.com/HonzaCuhel/vocaret/releases/tag/v0.2.2"
-            >Release notes and installation details ↗</a
-          >
-        </details>
-      </section>
-    </main>
-    <footer>
-      <a class="brand" href="#top"
-        ><img src="assets/icon.png" width="32" height="32" alt="" />Vocaret</a
-      >
-      <p>Live dictation and meeting transcripts.</p>
-      <a href="https://github.com/HonzaCuhel/vocaret">GitHub ↗</a>
-    </footer>
-  </body>
+      </div>
+    </section>
+  </main>
+
+  <footer class="frame footer">
+    <a class="brand" href="./"><img src="assets/icon.png" width="27" height="27" alt="">Vocaret</a>
+    <nav aria-label="Project">
+      <a href="https://github.com/HonzaCuhel/vocaret/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/HonzaCuhel/vocaret/issues">Report an issue</a>
+      <a href="https://github.com/HonzaCuhel/vocaret">Star on GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </footer>
+</body>
 </html>
