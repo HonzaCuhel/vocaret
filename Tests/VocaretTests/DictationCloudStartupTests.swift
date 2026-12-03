@@ -142,7 +142,8 @@ final class DictationCloudStartupTests: XCTestCase {
     }
 
     func testLiveSonioxWithSmallCallbacksAndDelayedConnection() async throws {
-        guard let fixturePath = ProcessInfo.processInfo.environment["VOCARET_SYNTHETIC_DICTATION_AUDIO"] else {
+        let environment = ProcessInfo.processInfo.environment
+        guard let fixturePath = environment["VOCARET_SYNTHETIC_DICTATION_AUDIO"] else {
             throw XCTSkip("Opt-in billable synthetic Czech dictation")
         }
         let fixture = URL(fileURLWithPath: fixturePath)
@@ -153,32 +154,43 @@ final class DictationCloudStartupTests: XCTestCase {
             XCTFail("Expected at most eight seconds of synthetic speech")
             return
         }
+        let bilingual = environment["VOCARET_SYNTHETIC_DICTATION_BILINGUAL"] == "1"
         let settings = SettingsStore.shared
         let engine = settings.asrEngine
         let region = settings.sonioxRegion
         let pauseMedia = settings.pauseMediaWhileRecording
         let keepHistory = settings.keepDictationHistory
+        let keepModel = settings.keepModelLoaded
         let appDefaults = try XCTUnwrap(UserDefaults(suiteName: "com.jancuhel.vocaret"))
         settings.sonioxRegion = SettingsStore(defaults: appDefaults).sonioxRegion
         settings.asrEngine = "soniox"
         settings.pauseMediaWhileRecording = false
         settings.keepDictationHistory = false
+        settings.keepModelLoaded = false
+        await Transcriber.shared.unload()
         CaptureState.isActive = false
         let microphone = StartupMicrophone()
-        let delivered = expectation(description: "live synthetic Czech transcript")
+        microphone.syntheticFile = fixture
+        let delivered = expectation(description: "live synthetic transcript")
         var transcript: String?
         var deliveryTime: ContinuousClock.Instant?
+        var liveSession: SonioxTranscriber?
+        let vocabulary = Vocabulary(persistence: nil)
         let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
             makeLiveSession: { configuration in
                 let syntheticConfiguration = SonioxConfiguration(apiKey: configuration.apiKey,
                     region: configuration.region, languageHints: ["cs", "en"], terms: [],
                     languageHintsStrict: false, audioFormat: configuration.audioFormat)
-                return SonioxTranscriber(configuration: syntheticConfiguration, startTimeout: .seconds(5))
+                let session = SonioxTranscriber(configuration: syntheticConfiguration,
+                    transport: NetworkSonioxTransport(), startTimeout: .seconds(5), audioSendTimeout: .seconds(2),
+                    endStreamOnFinish: true, finalizationTimeout: .milliseconds(900))
+                liveSession = session
+                return session
             },
             loadSonioxKey: {
                 try await Task.sleep(for: .milliseconds(1100))
                 return try await AsyncAPIKeyAccess.shared.load(.soniox)
-            })
+            }, vocabulary: { vocabulary })
         controller.transcriptDestination = { { text in
             transcript = text
             deliveryTime = .now
@@ -190,6 +202,7 @@ final class DictationCloudStartupTests: XCTestCase {
             settings.sonioxRegion = region
             settings.pauseMediaWhileRecording = pauseMedia
             settings.keepDictationHistory = keepHistory
+            settings.keepModelLoaded = keepModel
             HUD.shared.hide()
         }
         let began = ContinuousClock.now
@@ -199,19 +212,40 @@ final class DictationCloudStartupTests: XCTestCase {
         }
         XCTAssertEqual(controller.state, .recording)
         let listenDelay = began.duration(to: .now)
+        let recording = ContinuousClock.now
+        var firstCaption: Duration?
+        var captions: Set<String> = []
         for offset in stride(from: 0, to: audio.count, by: 160) {
-            microphone.onSamples?(Array(audio[offset..<min(offset + 160, audio.count)]))
-            try await Task.sleep(for: .milliseconds(10))
+            let end = min(offset + 160, audio.count)
+            try await Task.sleep(until: recording.advanced(by: .seconds(Double(end) / 16_000)), clock: .continuous)
+            microphone.feed(Array(audio[offset..<end]))
+            let caption = HUD.shared.model.partialText
+            if !caption.isEmpty {
+                if firstCaption == nil { firstCaption = recording.duration(to: .now) }
+                captions.insert(caption)
+            }
         }
         let stopped = ContinuousClock.now
         controller.toggle()
         await fulfillment(of: [delivered], timeout: 8)
         let end = try XCTUnwrap(deliveryTime)
         let text = try XCTUnwrap(transcript)
-        for word in ["zítra", "schůzku", "dokument"] {
+        let session = try XCTUnwrap(liveSession)
+        let ended = await session.receivedEndOfStream
+        XCTAssertTrue(ended)
+        let providerText = try await session.finish()
+        XCTAssertEqual(text, providerText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let captionLatency = try XCTUnwrap(firstCaption)
+        XCTAssertGreaterThan(captions.count, 1, "Show evolving captions during capture")
+        XCTAssertLessThan(captionLatency, .milliseconds(3_600))
+        let delivery = stopped.duration(to: end)
+        XCTAssertLessThan(delivery, .milliseconds(1_200))
+        XCTAssertFalse(HUD.shared.isPanelVisible)
+        let expected = bilingual ? ["zítra", "dokument", "project budget"] : ["zítra", "schůzku", "dokument"]
+        for word in expected {
             XCTAssertTrue(text.localizedCaseInsensitiveContains(word), "Missing expected word: \(word)")
         }
-        print("[synthetic-dictation] audio_seconds=\(Double(audio.count) / 16_000) listening=\(listenDelay) stop_to_delivery=\(stopped.duration(to: end))")
+        print("[synthetic-dictation] audio_seconds=\(Double(audio.count) / 16_000) bilingual=\(bilingual) listening=\(listenDelay) first_caption=\(captionLatency) captions=\(captions.count) stop_to_delivery=\(delivery) end_ack=\(ended)")
     }
 
     func testCanStopRecordingBeforeCloudConnectsAndStillDeliverAllAudio() async throws {

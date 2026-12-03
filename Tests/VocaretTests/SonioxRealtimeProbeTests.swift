@@ -32,6 +32,7 @@ final class SonioxRealtimeProbeTests: XCTestCase {
                 try await session.append(Array(audio[start..<end]))
             }
             let stopped = ContinuousClock.now
+            let countBeforeStop = await trace.count
             let text = try await session.finish()
             let first = await trace.first
             let count = await trace.count
@@ -40,7 +41,9 @@ final class SonioxRealtimeProbeTests: XCTestCase {
             let receivedEnd = await session.receivedEndOfStream
             let fullyConfirmed = await session.confirmedTranscript() != nil
             print("[soniox-probe] end_ack=\(receivedEnd) fully_confirmed=\(fullyConfirmed)")
-            XCTAssertNotNil(first)
+            XCTAssertLessThan(try XCTUnwrap(first), stopped)
+            XCTAssertGreaterThan(countBeforeStop, 1)
+            XCTAssertTrue(receivedEnd)
             XCTAssertEqual(missing.count, 0)
         } catch {
             await session.cancel()

@@ -92,6 +92,7 @@ public final class DictationController {
     private var finishingRecoveryRecording: DictationRecoveryRecording?
     private let makeLiveSession: ((SonioxConfiguration) -> any LiveTranscriptionSession)?
     private let loadSonioxKey: () async throws -> String?
+    private let vocabulary: () -> Vocabulary
 
 
     public init() {
@@ -99,16 +100,19 @@ public final class DictationController {
         requestMicrophone = { await Permissions.requestMicrophone() }
         makeLiveSession = nil
         loadSonioxKey = { try await AsyncAPIKeyAccess.shared.load(.soniox) }
+        vocabulary = { .shared }
     }
 
     init(requestMicrophone: @escaping @MainActor () async -> Bool,
          recorder: any DictationMicrophone = MicRecorder(),
          makeLiveSession: @escaping (SonioxConfiguration) -> any LiveTranscriptionSession = { SonioxTranscriber(configuration: $0) },
-         loadSonioxKey: @escaping () async throws -> String? = { try await AsyncAPIKeyAccess.shared.load(.soniox) }) {
+         loadSonioxKey: @escaping () async throws -> String? = { try await AsyncAPIKeyAccess.shared.load(.soniox) },
+         vocabulary: @escaping () -> Vocabulary = { .shared }) {
         self.requestMicrophone = requestMicrophone
         self.recorder = recorder
         self.makeLiveSession = makeLiveSession
         self.loadSonioxKey = loadSonioxKey
+        self.vocabulary = vocabulary
     }
 
     /// Shorter than this and the press counts as a tap (toggle mode) rather
@@ -348,7 +352,7 @@ public final class DictationController {
                 apiKey: apiKey,
                 region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
                 languageHints: hints,
-                terms: Self.sonioxTerms(from: Vocabulary.shared.terms),
+                terms: Self.sonioxTerms(from: vocabulary().terms),
                 languageHintsStrict: !explicitHints.isEmpty,
                 audioFormat: .signed16
             )
@@ -731,9 +735,9 @@ public final class DictationController {
                     transcriptionStarted: transcriptionStarted,
                     model: modelLabel,
                     cleanup: nil,
-                    learnCorrections: { Vocabulary.shared.learn(from: $0, to: $1) },
+                    learnCorrections: { vocabulary().learn(from: $0, to: $1) },
                     correct: {
-                        TranscriptCorrector.apply($0, vocabulary: Vocabulary.shared, language: transcriptLanguage)
+                        TranscriptCorrector.apply($0, vocabulary: vocabulary(), language: transcriptLanguage)
                     }
                 )
                 try await DictationFinalizer.deliver(
