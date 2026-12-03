@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vocaret Meetings</title><link rel="stylesheet" href="style.css"></head>
+<body class="popup">
+  <header><h1>Vocaret Meetings</h1><button id="settings" class="secondary">Settings</button></header>
+  <p id="status" role="status" aria-live="polite">Loading…</p>
+  <p id="warning" class="warning" role="alert" hidden></p>
+  <p class="muted">Start records this tab's audio through Soniox. Inform participants before recording. Your microphone is optional in Settings.</p>
+  <div class="actions"><button id="start" disabled>Start this tab</button><button id="stop" disabled>Stop</button><button id="export" class="secondary" disabled>Export Markdown</button></div>
+  <section id="summary-section" hidden><h2>AI meeting notes</h2><pre id="summary"></pre></section>
+  <section><h2>Live transcript</h2><p class="muted">Speaker numbers are per source and meeting; they do not identify people's names.</p><pre id="transcript" tabindex="0">No meeting yet.</pre></section>
+  <footer><span class="muted">Export before closing your browser or starting another meeting.</span><button id="clear" class="secondary">Clear result</button></footer>
+  <script type="module" src="popup.js"></script>
+</body></html>
