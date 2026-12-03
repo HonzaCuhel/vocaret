@@ -114,7 +114,7 @@ public enum L10n {
         "Time saved": "Ušetřený čas", "Streak": "Série", "day": "den", "days in a row": "dní v řadě",
         "Last 14 days": "Posledních 14 dní", "Peak dictation hours": "Kdy nejvíc diktuješ",
         "No dictated words in this period yet.": "V tomto období zatím nic nadiktováno.", "Nothing yet.": "Zatím nic.",
-        "Recent transcripts": "Poslední přepisy", "See all": "Zobrazit vše", "Copy": "Kopírovat", "Copied": "Zkopírováno",
+        "Recent transcripts": "Poslední přepisy", "See all": "Zobrazit vše", "Copy": "Kopírovat", "Copied": "Zkopírováno", "Copied to clipboard": "Zkopírováno do schránky",
         "Your dictations will appear here.": "Tady se objeví tvoje diktáty.",
         // History
         "Search transcripts": "Hledat v přepisech", "Select a dictation": "Vyber diktát", "Copy last": "Kopírovat poslední",

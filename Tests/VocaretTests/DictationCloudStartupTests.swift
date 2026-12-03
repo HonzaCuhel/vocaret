@@ -141,6 +141,43 @@ final class DictationCloudStartupTests: XCTestCase {
         }
     }
 
+    func testDelayedQuickTapLeavesRecorderRunningUntilTheSecondPress() async throws {
+        let settings = SettingsStore.shared
+        let engine = settings.asrEngine
+        let pushToTalk = settings.pushToTalk
+        let pauseMedia = settings.pauseMediaWhileRecording
+        settings.asrEngine = "soniox"
+        settings.pushToTalk = true
+        settings.pauseMediaWhileRecording = false
+        CaptureState.isActive = false
+
+        let microphone = StartupMicrophone()
+        let session = SilentCloudSession()
+        let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
+            makeLiveSession: { _ in session }, loadSonioxKey: { "synthetic" },
+            vocabulary: { Vocabulary(persistence: nil) })
+        let recording = expectation(description: "microphone started")
+        controller.onStateChange = { if $0 == .recording { recording.fulfill() } }
+        defer {
+            controller.cancel()
+            HUD.shared.hide()
+            settings.pauseMediaWhileRecording = pauseMedia
+            settings.pushToTalk = pushToTalk
+            settings.asrEngine = engine
+        }
+
+        controller.toggle(at: 100)
+        await fulfillment(of: [recording], timeout: 2)
+        controller.hotkeyReleased(at: 100.1)
+        XCTAssertTrue(HUD.shared.model.hintText.contains(L("Press to insert")))
+        XCTAssertEqual(controller.state, .recording)
+        XCTAssertTrue(microphone.running)
+
+        controller.toggle(at: 101)
+        XCTAssertEqual(controller.state, .transcribing)
+        XCTAssertFalse(microphone.running)
+    }
+
     func testLiveSonioxWithSmallCallbacksAndDelayedConnection() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let fixturePath = environment["VOCARET_SYNTHETIC_DICTATION_AUDIO"] else {

@@ -118,12 +118,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func registerHotkeys() {
         let settings = SettingsStore.shared
         do {
-            try HotkeyManager.shared.register(
+            try HotkeyManager.shared.registerTimed(
                 id: HotkeyID.dictation,
                 keyCode: settings.dictationKeyCode,
                 modifiers: settings.dictationModifiers,
-                handler: { [weak self] in self?.dictation.toggle() },
-                onRelease: { [weak self] in self?.dictation.hotkeyReleased() }
+                handler: { [weak self] in self?.dictation.toggle(at: $0) },
+                onRelease: { [weak self] in self?.dictation.hotkeyReleased(at: $0) }
             )
             try HotkeyManager.shared.register(
                 id: HotkeyID.meeting,

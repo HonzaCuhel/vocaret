@@ -44,57 +44,120 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertEqual(releases, 1, "Duplicate release delivery must not turn a short tap into a later hold release")
     }
 
+    @MainActor
+    func testDelayedCarbonDeliveryPreservesActualTapDuration() async throws {
+        let id: UInt32 = 10_003
+        var gesture = DictationGestureState()
+        try HotkeyManager.shared.registerTimed(id: id, keyCode: UInt32(kVK_F20),
+            modifiers: UInt32(controlKey | optionKey),
+            handler: { gesture.begin(at: $0) }, onRelease: { gesture.release(at: $0) })
+        defer { HotkeyManager.shared.unregister(id: id) }
+
+        let physicalPress = GetCurrentEventTime() - 2
+        try sendHotkeyEvent(id: id, released: false, at: physicalPress)
+        await drainMainQueue()
+        XCTAssertTrue(gesture.isHeld)
+        // Simulate the main queue being occupied by microphone startup when
+        // the release event arrives.
+        try await Task.sleep(for: .milliseconds(400))
+        try sendHotkeyEvent(id: id, released: true, at: physicalPress + 0.1)
+        await drainMainQueue()
+        XCTAssertTrue(gesture.wasReleased)
+        XCTAssertEqual(gesture.heldDuration(at: GetCurrentEventTime()), 0.1, accuracy: 0.001)
+    }
+
     func testLongHoldIgnoresRepeatedPressesAndFalseReleases() {
         var state = HotkeyPressState()
-        XCTAssertTrue(state.press(chordIsDown: true))
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0))
         // Ninety seconds at the hardware watcher's 50 ms interval.
-        for _ in 0..<1_800 {
-            XCTAssertFalse(state.press(chordIsDown: true))
-            XCTAssertFalse(state.release(chordIsDown: true))
-            XCTAssertFalse(state.poll(chordIsDown: true))
+        for sample in 1...1_800 {
+            let time = Double(sample) / 20
+            XCTAssertFalse(state.press(keyIsDown: true, at: time))
+            XCTAssertNil(state.carbonRelease(keyIsDown: true, at: time))
+            XCTAssertNil(state.poll(keyIsDown: true, at: time))
         }
-        XCTAssertTrue(state.release(chordIsDown: false))
-        XCTAssertFalse(state.release(chordIsDown: false))
-        XCTAssertTrue(state.press(chordIsDown: true))
+        XCTAssertEqual(state.carbonRelease(keyIsDown: false, at: 91), 91)
+        XCTAssertFalse(state.release(at: 91))
+        XCTAssertTrue(state.press(keyIsDown: true, at: 92))
     }
 
     func testPhysicalReleaseRecoversWhenCarbonAndEventMonitorsMissIt() {
         var state = HotkeyPressState()
-        XCTAssertTrue(state.press(chordIsDown: true))
-        XCTAssertFalse(state.poll(chordIsDown: false))
-        XCTAssertTrue(state.poll(chordIsDown: false))
-        XCTAssertFalse(state.poll(chordIsDown: false))
-        XCTAssertTrue(state.press(chordIsDown: true), "A missed release must not make the next tap unresponsive")
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0))
+        XCTAssertNil(state.poll(keyIsDown: true, at: 0.33))
+        XCTAssertNil(state.poll(keyIsDown: false, at: 0.38))
+        XCTAssertEqual(state.poll(keyIsDown: false, at: 0.43), 0.33,
+                       "Polling latency must not move a tap across the 350 ms hold threshold")
+        XCTAssertNil(state.poll(keyIsDown: false, at: 0.48))
+        XCTAssertTrue(state.press(keyIsDown: true, at: 1), "A missed release must not make the next tap unresponsive")
     }
 
     func testOneTransientHardwareSampleDoesNotEndTheHold() {
         var state = HotkeyPressState()
-        XCTAssertTrue(state.press(chordIsDown: true))
-        XCTAssertFalse(state.poll(chordIsDown: false))
-        XCTAssertFalse(state.poll(chordIsDown: true))
-        XCTAssertFalse(state.poll(chordIsDown: false))
-        XCTAssertFalse(state.release(chordIsDown: true))
-        XCTAssertFalse(state.poll(chordIsDown: false))
-        XCTAssertTrue(state.poll(chordIsDown: false))
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0))
+        XCTAssertNil(state.poll(keyIsDown: false, at: 0.05))
+        XCTAssertNil(state.poll(keyIsDown: true, at: 0.1))
+        XCTAssertNil(state.poll(keyIsDown: false, at: 0.15))
+        XCTAssertNil(state.poll(keyIsDown: true, at: 0.16))
+        XCTAssertNil(state.poll(keyIsDown: false, at: 0.2))
+        XCTAssertEqual(state.poll(keyIsDown: false, at: 0.25), 0.16)
+    }
+
+    func testOldReleaseCannotEndNewPress() {
+        var state = HotkeyPressState()
+        XCTAssertTrue(state.press(keyIsDown: false, at: 2))
+        XCTAssertNil(state.carbonRelease(keyIsDown: false, at: 1))
+        XCTAssertTrue(state.isPressed)
+        XCTAssertEqual(state.carbonRelease(keyIsDown: false, at: 3), 3)
+    }
+
+    func testDelayedModifierReleaseCannotShortenTheTriggerHold() {
+        var state = HotkeyPressState()
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0))
+        XCTAssertNil(state.poll(keyIsDown: true, at: 0.55))
+        XCTAssertEqual(state.carbonRelease(keyIsDown: false, at: 0.1), 0.55)
+        XCTAssertFalse(state.release(at: 0.6))
+    }
+
+    func testTriggerKeyUpAllowsFastRetap() {
+        var state = HotkeyPressState()
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0))
+        XCTAssertNil(state.carbonRelease(keyIsDown: true, at: 0.1))
+        XCTAssertTrue(state.release(at: 0.1))
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0.15))
+    }
+
+    func testObservedReleaseCanRearmBeforeASecondPoll() {
+        var state = HotkeyPressState()
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0))
+        XCTAssertNil(state.poll(keyIsDown: false, at: 0.1))
+        XCTAssertNil(state.releaseBeforeNewPress(at: 0.08), "An older repeating event must not become a new press")
+        XCTAssertEqual(state.releaseBeforeNewPress(at: 0.12), 0)
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0.12))
+    }
+
+    func testCarbonReleaseRearmsFastTapWhenKeyUpMonitorIsUnavailable() {
+        var state = HotkeyPressState()
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0))
+        XCTAssertEqual(state.carbonRelease(keyIsDown: false, at: 0.1), 0.1)
+        XCTAssertTrue(state.press(keyIsDown: true, at: 0.12))
     }
 
     func testUnobservedHardwareDoesNotManufactureARelease() {
         var state = HotkeyPressState()
-        // Synthesized shortcuts, or an unavailable hardware state, can still
-        // deliver valid Carbon events without ever appearing as physically down.
-        XCTAssertTrue(state.press(chordIsDown: false))
-        for _ in 0..<20 {
-            XCTAssertFalse(state.poll(chordIsDown: false))
+        XCTAssertTrue(state.press(keyIsDown: false, at: 0))
+        for sample in 1...20 {
+            XCTAssertNil(state.poll(keyIsDown: false, at: Double(sample) / 20))
         }
-        XCTAssertTrue(state.release(chordIsDown: false))
+        XCTAssertEqual(state.carbonRelease(keyIsDown: false, at: 2), 2)
     }
 
-    func testHardwareWatchArmsWhenTheChordBecomesObservable() {
+    func testHardwareWatchArmsWhenTheKeyBecomesObservable() {
         var state = HotkeyPressState()
-        XCTAssertTrue(state.press(chordIsDown: false))
-        XCTAssertFalse(state.poll(chordIsDown: true))
-        XCTAssertFalse(state.poll(chordIsDown: false))
-        XCTAssertTrue(state.poll(chordIsDown: false))
+        XCTAssertTrue(state.press(keyIsDown: false, at: 0))
+        XCTAssertNil(state.poll(keyIsDown: true, at: 0.05))
+        XCTAssertNil(state.poll(keyIsDown: false, at: 0.1))
+        XCTAssertEqual(state.poll(keyIsDown: false, at: 0.15), 0.05)
     }
 
     private func drainMainQueue() async {
@@ -103,11 +166,11 @@ final class HotkeyManagerTests: XCTestCase {
         }
     }
 
-    private func sendHotkeyEvent(id: UInt32, released: Bool) throws {
+    private func sendHotkeyEvent(id: UInt32, released: Bool, at time: TimeInterval = 0) throws {
         var event: EventRef?
         let kind = released ? kEventHotKeyReleased : kEventHotKeyPressed
         let createStatus = CreateEvent(
-            nil, OSType(kEventClassKeyboard), UInt32(kind), 0,
+            nil, OSType(kEventClassKeyboard), UInt32(kind), time,
             EventAttributes(kEventAttributeUserEvent), &event
         )
         guard createStatus == noErr, let event else {

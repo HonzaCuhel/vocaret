@@ -4,10 +4,10 @@ import XCTest
 final class DictationGestureStateTests: XCTestCase {
     func testQuickTapRemainsATapAfterSlowRecordingStartup() {
         var gesture = DictationGestureState()
-        gesture.begin(at: Date(timeIntervalSinceReferenceDate: 100))
-        gesture.release(at: Date(timeIntervalSinceReferenceDate: 100.1))
+        gesture.begin(at: 100)
+        gesture.release(at: 100.1)
 
-        let startupCompleted = Date(timeIntervalSinceReferenceDate: 101.5)
+        let startupCompleted: TimeInterval = 101.5
         XCTAssertTrue(gesture.wasReleased)
         XCTAssertFalse(gesture.isHeld)
         XCTAssertEqual(gesture.heldDuration(at: startupCompleted), 0.1, accuracy: 0.001)
@@ -16,30 +16,30 @@ final class DictationGestureStateTests: XCTestCase {
 
     func testRealHoldBeforeStartupStillFinishesOnStartup() {
         var gesture = DictationGestureState()
-        gesture.begin(at: Date(timeIntervalSinceReferenceDate: 100))
-        gesture.release(at: Date(timeIntervalSinceReferenceDate: 100.6))
+        gesture.begin(at: 100)
+        gesture.release(at: 100.6)
 
         XCTAssertTrue(gesture.wasReleased)
-        XCTAssertGreaterThanOrEqual(gesture.heldDuration(at: Date(timeIntervalSinceReferenceDate: 102)), 0.35)
+        XCTAssertGreaterThanOrEqual(gesture.heldDuration(at: 102), 0.35)
     }
 
     func testDuplicateReleaseCannotTurnATapIntoAHold() {
         var gesture = DictationGestureState()
-        gesture.begin(at: Date(timeIntervalSinceReferenceDate: 100))
-        gesture.release(at: Date(timeIntervalSinceReferenceDate: 100.1))
-        gesture.release(at: Date(timeIntervalSinceReferenceDate: 101))
+        gesture.begin(at: 100)
+        gesture.release(at: 100.1)
+        gesture.release(at: 101)
 
-        XCTAssertEqual(gesture.heldDuration(at: Date(timeIntervalSinceReferenceDate: 102)), 0.1, accuracy: 0.001)
+        XCTAssertEqual(gesture.heldDuration(at: 102), 0.1, accuracy: 0.001)
     }
 
     func testNewPressClearsThePreviousRelease() {
         var gesture = DictationGestureState()
-        gesture.begin(at: Date(timeIntervalSinceReferenceDate: 100))
-        gesture.release(at: Date(timeIntervalSinceReferenceDate: 101))
-        gesture.begin(at: Date(timeIntervalSinceReferenceDate: 200))
+        gesture.begin(at: 100)
+        gesture.release(at: 101)
+        gesture.begin(at: 200)
 
         XCTAssertTrue(gesture.isHeld)
         XCTAssertFalse(gesture.wasReleased)
-        XCTAssertEqual(gesture.heldDuration(at: Date(timeIntervalSinceReferenceDate: 200.2)), 0.2, accuracy: 0.001)
+        XCTAssertEqual(gesture.heldDuration(at: 200.2), 0.2, accuracy: 0.001)
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import FluidAudio
 
 private enum LiveDictationConfigurationError: Error, LocalizedError {
@@ -20,25 +21,25 @@ private struct LiveAudioFeedError: Error, LocalizedError, Sendable {
 /// Freeze the hold duration at the first release so startup latency and a
 /// duplicate release cannot turn a quick toggle tap into push-to-talk.
 struct DictationGestureState {
-    private var pressStarted: Date?
+    private var pressStarted: TimeInterval?
     private var releasedDuration: TimeInterval?
 
     var isHeld: Bool { pressStarted != nil }
     var wasReleased: Bool { releasedDuration != nil }
 
-    mutating func begin(at time: Date) {
+    mutating func begin(at time: TimeInterval) {
         pressStarted = time
         releasedDuration = nil
     }
 
-    mutating func release(at time: Date) {
-        guard let pressStarted else { return }
-        releasedDuration = time.timeIntervalSince(pressStarted)
+    mutating func release(at time: TimeInterval) {
+        guard let pressStarted, time >= pressStarted else { return }
+        releasedDuration = time - pressStarted
         self.pressStarted = nil
     }
 
-    func heldDuration(at time: Date) -> TimeInterval {
-        releasedDuration ?? pressStarted.map { time.timeIntervalSince($0) } ?? 0
+    func heldDuration(at time: TimeInterval) -> TimeInterval {
+        releasedDuration ?? pressStarted.map { max(0, time - $0) } ?? 0
     }
 }
 
@@ -120,17 +121,22 @@ public final class DictationController {
     private static let holdThreshold: TimeInterval = 0.35
     private var gesture = DictationGestureState()
 
-    /// Hotkey went down.
     public func toggle() {
+        toggle(at: nil)
+    }
+
+    /// Hotkey went down.
+    func toggle(at time: TimeInterval?) {
         switch state {
         case .idle:
             guard !isStarting, !CaptureState.isActive else { return }
             CaptureState.isActive = true
-            gesture.begin(at: Date())
+            gesture = DictationGestureState()
+            if let time { gesture.begin(at: time) }
             start()
         case .recording:
             gesture = DictationGestureState()
-            finish()
+            finish(trigger: .press)
         case .transcribing:
             break // ignore presses while a transcription is in flight; Esc cancels
         }
@@ -140,16 +146,24 @@ public final class DictationController {
     /// and inserts immediately; a quick tap leaves it recording until the next
     /// press.
     public func hotkeyReleased() {
+        hotkeyReleased(at: GetCurrentEventTime())
+    }
+
+    func hotkeyReleased(at time: TimeInterval) {
         guard SettingsStore.shared.pushToTalk, gesture.isHeld else { return }
-        gesture.release(at: Date())
+        gesture.release(at: time)
         // Released before the mic finished starting (permission check, engine
         // start): remember it so start() can honour it instead of recording on.
         if isStarting {
             return
         }
-        guard state == .recording, gesture.heldDuration(at: Date()) >= Self.holdThreshold else { return }
+        guard state == .recording, gesture.wasReleased else { return }
+        guard gesture.heldDuration(at: time) >= Self.holdThreshold else {
+            HUD.shared.model.hintText = recordingHint(holding: false)
+            return
+        }
         gesture = DictationGestureState()
-        finish()
+        finish(trigger: .release)
     }
 
     public func cancel() {
@@ -171,7 +185,6 @@ public final class DictationController {
         }
         switch state {
         case .recording:
-            HotkeyManager.shared.endReleaseWatch()
             cancelSpeculation()
             cancelLiveCapture()
             _ = recorder.stop()
@@ -294,23 +307,11 @@ public final class DictationController {
             SoundPlayer.play(.start)
             state = .recording
             if recordingEngine == "soniox" || liveAudioTask == nil { startSpeechWatcher() }
-            if SettingsStore.shared.pushToTalk {
-                let settings = SettingsStore.shared
-                HotkeyManager.shared.beginReleaseWatch(
-                    keyCode: settings.dictationKeyCode,
-                    modifiers: settings.dictationModifiers
-                ) { [weak self] in
-                    self?.hotkeyReleased()
-                }
-            }
-            let hotkey = SettingsStore.shared.dictationHotkeyLabel
-            let heldDuration = gesture.heldDuration(at: Date())
+            let heldDuration = gesture.heldDuration(at: GetCurrentEventTime())
             let holding = SettingsStore.shared.pushToTalk && gesture.isHeld
             HUD.shared.beginRecording(
                 status: recordingNotice ?? (recordingEngine == "soniox" ? L("Live · Soniox") : L("Local transcription")),
-                hint: holding
-                    ? "\(L("Release to insert")) · \(hotkey) · \(L("Esc cancels"))"
-                    : "\(L("Press to insert")) · \(hotkey) · \(L("Esc cancels"))",
+                hint: recordingHint(holding: holding),
                 level: { [weak recorder] in recorder?.level ?? 0 }
             )
             registerCancelHotkey()
@@ -318,9 +319,14 @@ public final class DictationController {
             // The key was already let go while we were starting up.
             if gesture.wasReleased, SettingsStore.shared.pushToTalk, heldDuration >= Self.holdThreshold {
                 gesture = DictationGestureState()
-                finish()
+                finish(trigger: .releaseDuringStartup)
             }
         }
+    }
+
+    private func recordingHint(holding: Bool) -> String {
+        let action = holding ? L("Release to insert") : L("Press to insert")
+        return "\(action) · \(SettingsStore.shared.dictationHotkeyLabel) · \(L("Esc cancels"))"
     }
 
     private func handleInterruption(_ error: Error?) {
@@ -583,9 +589,14 @@ public final class DictationController {
         return speculative.task
     }
 
-    private func finish() {
+    private enum StopTrigger: String {
+        case press = "a second press"
+        case release = "trigger key release"
+        case releaseDuringStartup = "trigger key release during microphone startup"
+    }
+
+    private func finish(trigger: StopTrigger) {
         let destination = recordingDestination
-        HotkeyManager.shared.endReleaseWatch()
         speechWatcher?.cancel()
         speechWatcher = nil
         let activity = recorder.activitySnapshot()
@@ -609,6 +620,7 @@ public final class DictationController {
 
         MediaPauser.shared.resumeIfPaused()
         let recordingSeconds = Double(activity.sampleCount) / MicRecorder.whisperSampleRate
+        Log.info("Dictation stopped by \(trigger.rawValue) after \(recordingSeconds) seconds of captured audio")
         let transcriptionStarted = Date()
         let stoppedAt = ContinuousClock.now
         let engine = recordingEngine
@@ -740,7 +752,7 @@ public final class DictationController {
                         TranscriptCorrector.apply($0, vocabulary: vocabulary(), language: transcriptLanguage)
                     }
                 )
-                try await DictationFinalizer.deliver(
+                let outcome = try await DictationFinalizer.deliver(
                     finalized,
                     history: .shared,
                     present: { HUD.shared.updatePartial($0) },
@@ -754,7 +766,11 @@ public final class DictationController {
                 )
                 try Task.checkCancellation()
                 Log.info("Dictation delivered in \(stoppedAt.duration(to: .now)) after stop")
-                HUD.shared.hide()
+                if outcome == .modifiersHeld {
+                    HUD.shared.flash(L("Copied to clipboard"), seconds: 1.2)
+                } else {
+                    HUD.shared.hide()
+                }
             } catch is CancellationError {
                 // cancel() already updated the HUD/state.
             } catch {

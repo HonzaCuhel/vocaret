@@ -3,22 +3,35 @@ import XCTest
 
 final class SonioxRealtimeProbeTests: XCTestCase {
     func testSyntheticAudioFirstPartialAndFinalThroughLiveProvider() async throws {
-        guard let path = ProcessInfo.processInfo.environment["VOCARET_SONIOX_REALTIME_FIXTURE"] else {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["VOCARET_SONIOX_REALTIME_FIXTURE"] else {
             throw XCTSkip("Opt-in billable live Soniox check with synthetic WAV input and no vocabulary")
         }
         let reader = try MeetingAudioFileReader(url: URL(fileURLWithPath: path))
         var audio: [Float] = []
         while let block = try reader.next() { audio += block }
-        guard !audio.isEmpty, audio.count <= 16_000 * 7 else {
-            return XCTFail("The live probe accepts at most seven seconds of synthetic audio")
+        guard !audio.isEmpty, audio.count <= 16_000 * 8 else {
+            return XCTFail("The live probe accepts at most eight seconds of synthetic audio")
+        }
+        let scenario = environment["VOCARET_SONIOX_REALTIME_SCENARIO"]
+        let mode = environment["VOCARET_SONIOX_REALTIME_HINTS"]
+        let hints = mode == "none" ? [] : SonioxConfiguration.preferredLanguageHints(Locale.preferredLanguages)
+        let expected: [String]
+        switch scenario {
+        case "accent": expected = ["my wife", "microphone", "not singing"]
+        case "mixed": expected = ["zítra", "dokument", "english", "not singing", "my wife"]
+        default: expected = ["dnes", "korun", "zítra"]
         }
         let loadedKey = try await AsyncAPIKeyAccess.shared.load(.soniox)
         let key = try XCTUnwrap(loadedKey, "Soniox key missing")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "com.jancuhel.vocaret"))
         let region = SonioxRegion(rawValue: SettingsStore(defaults: defaults).sonioxRegion) ?? .eu
+        let transport: any SonioxTransport = environment["VOCARET_SONIOX_REALTIME_TRANSPORT"] == "urlsession"
+            ? URLSessionSonioxTransport() : NetworkSonioxTransport()
         let session = SonioxTranscriber(configuration: .init(apiKey: key, region: region,
-            languageHints: ["cs", "en"], terms: [], languageHintsStrict: false, audioFormat: .signed16),
-            transport: NetworkSonioxTransport(), startTimeout: .seconds(5), audioSendTimeout: .seconds(2),
+            languageHints: scenario == nil ? ["cs", "en"] : hints, terms: [],
+            languageHintsStrict: mode == "strict", audioFormat: .signed16),
+            transport: transport, startTimeout: .seconds(5), audioSendTimeout: .seconds(2),
             endStreamOnFinish: true)
         let trace = CaptionTiming()
         let requested = ContinuousClock.now
@@ -36,7 +49,7 @@ final class SonioxRealtimeProbeTests: XCTestCase {
             let text = try await session.finish()
             let first = await trace.first
             let count = await trace.count
-            let missing = ["dnes", "korun", "zítra"].filter { !text.localizedCaseInsensitiveContains($0) }
+            let missing = expected.filter { !text.localizedCaseInsensitiveContains($0) }
             print("[soniox-probe] first_partial=\(first.map { began.duration(to: $0) } ?? .zero) updates=\(count) finalization=\(stopped.duration(to: .now)) missing_words=\(missing.count)")
             let receivedEnd = await session.receivedEndOfStream
             let fullyConfirmed = await session.confirmedTranscript() != nil
@@ -44,7 +57,11 @@ final class SonioxRealtimeProbeTests: XCTestCase {
             XCTAssertLessThan(try XCTUnwrap(first), stopped)
             XCTAssertGreaterThan(countBeforeStop, 1)
             XCTAssertTrue(receivedEnd)
-            XCTAssertEqual(missing.count, 0)
+            if scenario != nil {
+                let language = await session.detectedLanguage()
+                print("[soniox-probe] scenario=\(scenario ?? "") hints=\(mode ?? "preferred") language=\(language ?? "unknown") text=\(text)")
+            }
+            XCTAssertTrue(missing.isEmpty, "Missing words: \(missing.joined(separator: ", "))")
         } catch {
             await session.cancel()
             let count = await trace.count
@@ -56,6 +73,10 @@ final class SonioxRealtimeProbeTests: XCTestCase {
                 let first = await trace.first
                 let processed = await session.processedAudioMilliseconds() ?? -1
                 XCTFail("Soniox finalization timed out; partial updates=\(count) first_from_request=\(first.map { requested.duration(to: $0) } ?? .zero) processed_ms=\(processed)")
+            } else if let failure = error as? SonioxTranscriberError {
+                let processed = await session.processedAudioMilliseconds() ?? -1
+                let receivedEnd = await session.receivedEndOfStream
+                XCTFail("\(failure.localizedDescription) processed_ms=\(processed) end_ack=\(receivedEnd) partials=\(count)")
             } else {
                 XCTFail("Soniox request failed after \(requested.duration(to: .now)); partial updates=\(count)")
             }
