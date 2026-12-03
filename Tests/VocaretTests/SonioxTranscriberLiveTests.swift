@@ -1,5 +1,4 @@
 import XCTest
-import WhisperKit
 @testable import VocaretCore
 
 final class SonioxTranscriberLiveTests: XCTestCase {
@@ -17,7 +16,7 @@ final class SonioxTranscriberLiveTests: XCTestCase {
             apiKey: apiKey, region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
             languageHints: [], terms: []
         ))
-        let samples = try AudioProcessor.loadAudioAsFloatArray(fromPath: path)
+        let samples = try MeetingAudioFileReader.readSamples(from: URL(fileURLWithPath: path))
         XCTAssertGreaterThan(samples.count, 16_000)
         try await session.start { _ in }
         do {

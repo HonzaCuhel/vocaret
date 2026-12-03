@@ -21,8 +21,7 @@ final class SettingsStoreTests: XCTestCase {
     func testDefaults() {
         XCTAssertEqual(store.language, "auto")
         XCTAssertEqual(store.autoLanguages, [])
-        XCTAssertEqual(store.whisperModel, SettingsStore.defaultWhisperModel)
-        XCTAssertEqual(store.asrEngine, "whisper")
+        XCTAssertEqual(store.asrEngine, "nemotron")
         XCTAssertEqual(store.sonioxRegion, "eu")
         XCTAssertFalse(store.cleanDictation)
         XCTAssertEqual(store.dictationCleanupModel, "local")
@@ -71,7 +70,6 @@ final class SettingsStoreTests: XCTestCase {
         store.dictationCleanupModel = "gpt-5-nano"
         store.cleanMeetings = false
         store.keepRecordings = true
-        store.whisperModel = "openai_whisper-small"
         store.dictationKeyCode = 11
         store.dictationModifiers = 0x100
         store.llamaServerPath = "/opt/homebrew/bin/llama-server"
@@ -86,7 +84,6 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reread.dictationCleanupModel, "gpt-5-nano")
         XCTAssertFalse(reread.cleanMeetings)
         XCTAssertTrue(reread.keepRecordings)
-        XCTAssertEqual(reread.whisperModel, "openai_whisper-small")
         XCTAssertEqual(reread.dictationKeyCode, 11)
         XCTAssertEqual(reread.dictationModifiers, 0x100)
         XCTAssertEqual(reread.llamaServerPath, "/opt/homebrew/bin/llama-server")
@@ -107,7 +104,7 @@ final class SettingsStoreTests: XCTestCase {
         store.asrEngine = "unknown"
         store.sonioxRegion = "unknown"
 
-        XCTAssertEqual(store.asrEngine, "whisper")
+        XCTAssertEqual(store.asrEngine, "nemotron")
         XCTAssertEqual(store.sonioxRegion, "eu")
     }
 
@@ -115,6 +112,14 @@ final class SettingsStoreTests: XCTestCase {
         store.dictationCleanupModel = "unknown"
 
         XCTAssertEqual(store.dictationCleanupModel, "local")
+    }
+
+    func testLegacyWhisperSelectionKeepsLanguagePreferencesAndUsesNemotron() {
+        suiteDefaults.set("whisper", forKey: "asrEngine")
+        suiteDefaults.set(["cs", "en"], forKey: "autoLanguages")
+
+        XCTAssertEqual(store.asrEngine, "nemotron")
+        XCTAssertEqual(store.autoLanguages, ["cs", "en"])
     }
 
     func testNemotronCanBeSelectedAcrossLaunches() {
@@ -129,8 +134,8 @@ final class SettingsStoreTests: XCTestCase {
     func testNemotronAndTheSonioxFallbackDoNotLoadAtIdleStartup() {
         XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true))
         XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "soniox", keepLoaded: true))
-        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "whisper", keepLoaded: true))
-        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "whisper", keepLoaded: false))
+        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: false))
     }
 
     func testSwitchingBetweenSonioxAndNemotronKeepsCachedCompatibleModelWarm() {
@@ -145,7 +150,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(ModelLifecyclePolicy.keepsNemotronWarm(
             engine: "soniox", compatibleLanguage: false, cached: true, keepLoaded: true))
         XCTAssertFalse(ModelLifecyclePolicy.keepsNemotronWarm(
-            engine: "whisper", compatibleLanguage: true, cached: true, keepLoaded: true))
+            engine: "parakeet", compatibleLanguage: true, cached: true, keepLoaded: true))
     }
 
     func testStaleEngineSelectionIsIgnored() {
@@ -173,7 +178,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(ModelLifecyclePolicy.shouldUnloadCloudFallback(
             startingGeneration: 3,
             currentGeneration: 3,
-            currentEngine: "whisper"
+            currentEngine: "parakeet"
         ))
     }
 

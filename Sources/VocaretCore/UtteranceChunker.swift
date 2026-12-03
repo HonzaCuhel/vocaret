@@ -2,7 +2,7 @@ import Foundation
 
 /// Splits 16 kHz mono audio into utterance-sized chunks at silences.
 ///
-/// Why: Whisper applies ONE language token per 30-second window, so a window
+/// Why: a long decoder window can share language context, so a window
 /// containing both Czech and English drops or silently translates one of them.
 /// Transcribing utterance by utterance (each with its own language detection)
 /// makes bilingual meetings robust. Pure function — unit-tested.

@@ -1,6 +1,5 @@
 enum LocalModelTarget: Equatable, Sendable {
     case none
-    case whisper
     case parakeet
     case nemotron
 }
@@ -22,15 +21,14 @@ enum ModelLifecyclePolicy {
         switch engine.lowercased() {
         case "soniox": .none
         case "parakeet": .parakeet
-        case "nemotron": .nemotron
-        default: .whisper
+        default: .nemotron
         }
     }
 
     static func shouldPreloadOnLaunch(engine: String, keepLoaded: Bool) -> Bool {
         guard keepLoaded else { return false }
         switch preloadTarget(engine: engine) {
-        case .whisper, .parakeet: return true
+        case .parakeet: return true
         case .none, .nemotron: return false
         }
     }

@@ -44,7 +44,7 @@ final class LiveDictationPolicyTests: XCTestCase {
 
     func testLocalEngineDoesNotClassifyCloudTranscript() {
         XCTAssertEqual(
-            LiveDictationPolicy.cloudResult(engine: "whisper", transcript: "unused"),
+            LiveDictationPolicy.cloudResult(engine: "nemotron", transcript: "unused"),
             .notUsed
         )
     }
@@ -58,7 +58,7 @@ final class LiveDictationPolicyTests: XCTestCase {
     func testLocalEngineAlwaysTranscribesLocallyWhenSpeechExists() {
         XCTAssertEqual(
             LiveDictationPolicy.nextStep(
-                engine: "whisper",
+                engine: "nemotron",
                 cloudResult: .notUsed,
                 hasLocalSpeech: true
             ),

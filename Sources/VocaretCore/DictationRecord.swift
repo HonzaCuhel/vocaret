@@ -8,7 +8,7 @@ public struct DictationRecord: Codable, Identifiable, Equatable, Sendable {
     public var text: String
     /// How long the microphone was open.
     public var recordingSeconds: Double
-    /// How long Whisper (and cleanup, if any) took after release.
+    /// How long speech recognition took after release.
     public var transcriptionSeconds: Double
     public var model: String
     public var cleaned: Bool

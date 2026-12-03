@@ -2,7 +2,6 @@ import AppKit
 import AVFoundation
 import Foundation
 import SwiftUI
-import WhisperKit
 
 /// Hidden headless verification modes that exercise the *real* runtime paths
 /// (mic capture, system-audio tap, LLM client, hotkeys, paste) without a
@@ -131,8 +130,8 @@ public enum SelfTest {
         let samples = recorder.stop()
 
         let peak = samples.map { abs($0) }.max() ?? 0
-        emit("[mic] captured \(samples.count) samples = \(String(format: "%.1f", Double(samples.count) / MicRecorder.whisperSampleRate))s, peak amplitude \(String(format: "%.3f", peak))")
-        guard samples.count > Int(MicRecorder.whisperSampleRate * seconds * 0.5) else {
+        emit("[mic] captured \(samples.count) samples = \(String(format: "%.1f", Double(samples.count) / MicRecorder.transcriptionSampleRate))s, peak amplitude \(String(format: "%.3f", peak))")
+        guard samples.count > Int(MicRecorder.transcriptionSampleRate * seconds * 0.5) else {
             fail("[mic] far fewer samples than expected — converter/tap path broken")
             return
         }
@@ -149,7 +148,7 @@ public enum SelfTest {
         }
     }
 
-    /// System-audio process tap → WAV → Whisper (the "Them" side of meetings).
+    /// System-audio process tap → WAV → local transcription (the "Them" side of meetings).
     @MainActor
     static func tapTest(seconds: Double) async {
         guard #available(macOS 14.4, *) else {
@@ -252,11 +251,11 @@ public enum SelfTest {
     /// No microphone, system tap, cloud request, cleanup model, or audio playback.
     @MainActor
     static func meetingStreamTest() async {
-        let model = SettingsStore.shared.whisperModel
-        let folder = SettingsStore.shared.modelsDir
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml/\(model)/TextDecoder.mlmodelc")
-        guard FileManager.default.fileExists(atPath: folder.path) else {
-            fail("[meeting-stream] selected Whisper model is not cached; test will not download it")
+        let settings = SettingsStore.shared
+        let engine = "nemotron"
+        guard case .nemotron = Transcriber.configuredDecoder(for: engine),
+              NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
+            fail("[meeting-stream] select a supported language and cache Nemotron before this test")
             return
         }
         do {
@@ -271,13 +270,13 @@ public enum SelfTest {
                 fail("[meeting-stream] could not synthesize fixture")
                 return
             }
-            let speech = try AudioProcessor.loadAudioAsFloatArray(fromPath: fixture.path)
+            let speech = try MeetingAudioFileReader.readSamples(from: fixture)
             emit("[meeting-stream] preparing cached local model…")
-            await Transcriber.shared.beginMeeting(engine: "whisper")
+            await Transcriber.shared.beginMeeting(engine: engine)
             var updatesBeforeStop = 0
             let session = MeetingTranscriptionSession(
                 decode: { samples, offset in
-                    try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: "whisper")
+                    try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: engine)
                 }, onUpdate: { result in
                     await MainActor.run { updatesBeforeStop += 1 }
                     emit("[meeting-stream] live update: \(result.mine.count) mic / \(result.theirs.count) system segments")
@@ -310,19 +309,10 @@ public enum SelfTest {
     static func liveMeetingCaptureTest(seconds: Double) async {
         guard #available(macOS 14.4, *) else { fail("[meeting-live] needs macOS 14.4"); return }
         let settings = SettingsStore.shared
-        let engine = settings.asrEngine == "nemotron" ? "nemotron" : "whisper"
-        let cachedModel: String
-        if engine == "nemotron" {
-            guard NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil else {
-                fail("[meeting-live] select a Nemotron-supported language configuration")
-                return
-            }
-            cachedModel = "nemotron-labs-unified-asr/coreml"
-        } else {
-            cachedModel = "models/argmaxinc/whisperkit-coreml/\(settings.whisperModel)/TextDecoder.mlmodelc"
-        }
-        guard FileManager.default.fileExists(atPath: settings.modelsDir.appendingPathComponent(cachedModel).path) else {
-            fail("[meeting-live] selected local model is not cached; test will not download it")
+        let engine = "nemotron"
+        guard case .nemotron = Transcriber.configuredDecoder(for: engine),
+              NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
+            fail("[meeting-live] select a supported language and cache Nemotron before this test")
             return
         }
         emit("[meeting-live] requesting microphone permission…")

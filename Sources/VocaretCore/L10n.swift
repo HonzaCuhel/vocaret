@@ -19,7 +19,7 @@ public enum L10n {
         return cs[english] ?? english
     }
 
-    /// Whisper language codes offered for auto-detection, with native names.
+    /// Speech language codes offered in Settings, with native names.
     public static let detectableLanguages: [(code: String, name: String)] = [
         ("cs", "Čeština"), ("en", "English"), ("sk", "Slovenčina"), ("de", "Deutsch"),
         ("pl", "Polski"), ("fr", "Français"), ("es", "Español"), ("it", "Italiano"),
@@ -29,7 +29,13 @@ public enum L10n {
     static let cs: [String: String] = [
         "Dictation and meeting audio go to Soniox. Enabled AI formatting and meeting notes send transcript text to OpenAI. Saved history remains on this Mac.": "Zvuk diktování a meetingů jde do Sonioxu. Zapnuté AI formátování a poznámky z meetingů posílají text do OpenAI. Uložená historie zůstává na tomto Macu.",
         "Dictation and meeting audio go to your selected Soniox region. Saved history and local AI notes remain on this Mac.": "Zvuk diktování a meetingů jde do vybraného regionu Sonioxu. Uložená historie a lokální AI poznámky zůstávají na tomto Macu.",
-        "Live local dictation in 25 European languages. Downloads about 600 MB. Unsupported languages and multi-language restrictions use Whisper.": "Živý místní přepis ve 25 evropských jazycích. Jednorázově stáhne přibližně 600 MB. Nepodporované jazyky a omezení na více jazyků používají Whisper.",
+        "Live dictation on this Mac in 25 European languages. Downloads the model on first use.": "Živý přepis na tomto Macu ve 25 evropských jazycích. Model se stáhne při prvním použití.",
+        "The selected languages are unavailable on this Mac. Choose a supported language in Settings.": "Zvolené jazyky nejsou pro místní přepis dostupné. V Nastavení vyber podporovaný jazyk.",
+        "Detects any language supported by the speech engine.": "Rozpoznává všechny jazyky podporované přepisem.",
+        "Soniox uses the selected languages as strict recognition hints.": "Soniox používá vybrané jazyky jako striktní vodítka pro rozpoznávání.",
+        "Parakeet detects languages automatically. A single selection can help distinguish scripts.": "Parakeet rozpoznává jazyky automaticky. Výběr jednoho pomáhá rozlišit druhy písma.",
+        "Nemotron uses the selected language.": "Nemotron používá vybraný jazyk.",
+        "Nemotron detects among all supported languages. Select one language to limit detection.": "Nemotron rozpoznává všechny podporované jazyky. Rozpoznávání omezíš výběrem jediného jazyka.",
         "Listening…": "Poslouchám…",
         "Microphone stopped · Press to insert captured speech": "Mikrofon se zastavil · Stisknutím vložíte zachycený text",
         "Meeting notes model": "Model pro poznámky z meetingu",
@@ -173,7 +179,6 @@ public enum L10n {
         "Settings categories": "Kategorie nastavení",
         "General": "Obecné", "Privacy": "Soukromí",
         "Hold to talk": "Podržet a mluvit", "Spoken language": "Jazyk řeči",
-        "Detection options depend on the selected speech engine.": "Možnosti rozpoznání závisí na vybraném rozpoznávači řeči.",
         "European Union": "Evropská unie", "United States": "Spojené státy",
         "Soniox usage": "Využití Sonioxu", "Soniox privacy": "Soukromí v Sonioxu",
         "Model options": "Možnosti modelu", "Meeting notes": "Poznámky ze schůzek",
@@ -202,8 +207,6 @@ public enum L10n {
         "Audio is sent to Soniox only while this engine is selected. Use a key from the matching region. Your key is stored in protected storage on this Mac. If the cloud connection fails, Vocaret retries with the complete local recording.": "Zvuk se odesílá do Sonioxu pouze při výběru tohoto rozpoznávače. Použij klíč pro odpovídající oblast. Klíč je uložen v chráněném úložišti na tomto Macu. Pokud cloudové spojení selže, Vocaret použije kompletní lokální nahrávku.",
         "Live dictation audio is sent to your selected Soniox region. History, meetings, and local cleanup remain on this Mac.": "Zvuk živého diktování se odesílá do vybrané oblasti Sonioxu. Historie, schůzky a lokální úpravy zůstávají na tomto Macu.",
         "Local speech engines keep audio on this Mac. See PRIVACY.md for the exact details.": "Lokální rozpoznávače ponechávají zvuk na tomto Macu. Podrobnosti najdeš v PRIVACY.md.",
-        "Measured on Czech dictations: same text as Whisper on plain Czech, but it mishears English terms inside Czech speech (\"pull request\", \"Slack\"). Downloads ~500 MB on first use.": "Změřeno na českých diktátech: na čisté češtině dává stejný text jako Whisper, ale komolí anglické termíny v české řeči („pull request“, „Slack“). Při prvním použití stáhne ~500 MB.",
-        "A new model downloads on next launch. Smaller models are much worse at Czech.": "Nový model se stáhne při příštím spuštění. Menší modely jsou v češtině výrazně horší.",
         "AI cleanup": "AI úprava", "Clean dictation with AI": "Upravit diktát pomocí AI",
         "Dictation formatter": "Formátování diktátu", "Local Qwen3 4B": "Lokální Qwen3 4B",
         "Dictation: GPT-5.4 nano. Meeting notes: GPT-5 nano. Only text is sent to OpenAI.": "Diktování: GPT-5.4 nano. Poznámky z meetingů: GPT-5 nano. Do OpenAI se posílá pouze text.",
@@ -231,8 +234,6 @@ public enum L10n {
         "Cleaning with local AI…": "Upravuji lokální AI…", "Cloud unavailable · Local fallback": "Cloud nedostupný · lokální dokončení",
         "Cloud unavailable · Recording continues locally": "Cloud nedostupný · nahrávání pokračuje lokálně",
         "All supported languages": "Všechny podporované jazyky",
-        "No language restriction. German and other supported languages are detected automatically.": "Bez omezení jazyků. Němčina i další podporované jazyky se rozpoznávají automaticky.",
-        "Only the selected languages are used for detection.": "Rozpoznávání je omezené na vybrané jazyky.",
         "Formatting unavailable · Unformatted dictation saved": "AI úprava nedostupná · uložen neupravený diktát",
         "Formatting failed · Unformatted dictation saved": "AI úprava selhala · uložen neupravený diktát",
         "Formatting with GPT-5.4 nano…": "Formátuji pomocí GPT-5.4 nano…",

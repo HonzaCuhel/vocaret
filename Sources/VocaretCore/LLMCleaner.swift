@@ -147,7 +147,7 @@ public actor LLMCleaner {
 
     /// Start the server and prime the prompt cache with the dictation system
     /// prompt, without waiting. Called when a recording STARTS, so by the time
-    /// Whisper is done the ~2.5 s cold path has already been paid in the
+    /// speech recognition is done the ~2.5 s cold path has already been paid in the
     /// background. Harmless if the server is already up.
     public nonisolated func warmUp() {
         Task {

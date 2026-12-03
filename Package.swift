@@ -7,7 +7,6 @@ let package = Package(
     dependencies: [
         // Pinned: "from:" would let a future major/minor break `git clone && build`
         // for other people without warning.
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", .upToNextMinor(from: "0.9.0")),
         // NVIDIA Parakeet and Nemotron Unified on Core ML.
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.5"),
     ],
@@ -15,7 +14,6 @@ let package = Package(
         .target(
             name: "VocaretCore",
             dependencies: [
-                .product(name: "WhisperKit", package: "WhisperKit"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             linkerSettings: [

@@ -3,12 +3,13 @@ import XCTest
 @testable import VocaretCore
 
 final class NemotronEngineTests: XCTestCase {
-    func testLanguageSelectionPreservesExplicitRestrictions() {
+    func testLanguageSelectionUsesFixedLanguageOrAutomaticDetection() {
         XCTAssertEqual(NemotronEngine.language(selected: "auto", allowed: []), .auto)
         XCTAssertEqual(NemotronEngine.language(selected: "cs", allowed: ["en"]), .cs)
         XCTAssertEqual(NemotronEngine.language(selected: "auto", allowed: ["cs"]), .cs)
-        XCTAssertNil(NemotronEngine.language(selected: "auto", allowed: ["cs", "en"]))
+        XCTAssertEqual(NemotronEngine.language(selected: "auto", allowed: ["cs", "en"]), .auto)
         XCTAssertNil(NemotronEngine.language(selected: "vi", allowed: []))
+        XCTAssertNil(NemotronEngine.language(selected: "auto", allowed: ["en", "vi"]))
     }
 
     func testModelLoadsOnDemandAndReleasesAfterDictationAndMeetings() async throws {

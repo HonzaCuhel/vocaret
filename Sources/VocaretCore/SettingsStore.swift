@@ -5,17 +5,6 @@ import Foundation
 public final class SettingsStore: @unchecked Sendable {
     public static let shared = SettingsStore()
 
-    /// Uncompressed large-v3-turbo. Measured on Common Voice Czech it beats the
-    /// compressed 626 MB build on BOTH accuracy (12.85 % vs 14.49 % WER) and
-    /// speed (578 ms vs 706 ms per clip) — palettized weights cost more to
-    /// decompress on the ANE than they save. It is also what WhisperKit's own
-    /// device map selects for M2/M3-class Macs; the 626 MB build is the M1 tier.
-    public static let defaultWhisperModel = "openai_whisper-large-v3-v20240930"
-    /// Fallback must still be usable for Czech: `small` is 37.70 % WER — 2.6x
-    /// worse — and was silently adopted for the rest of the session on any
-    /// load error. The compressed turbo build is the smallest acceptable step.
-    public static let fallbackWhisperModel = "openai_whisper-large-v3-v20240930_626MB"
-
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -25,7 +14,6 @@ public final class SettingsStore: @unchecked Sendable {
     private enum Key {
         static let language = "language"
         static let autoLanguages = "autoLanguages"
-        static let whisperModel = "whisperModel"
         static let cleanDictation = "cleanDictation"
         static let dictationCleanupModel = "dictationCleanupModel"
         static let cleanMeetings = "cleanMeetings"
@@ -58,17 +46,12 @@ public final class SettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.language) }
     }
 
-    /// When `language == "auto"`, an explicit list restricts detection to
-    /// these codes. Empty (the default) allows every language the engine
-    /// supports, including German. Existing user-selected lists are preserved.
+    /// Soniox uses this list as language hints. Nemotron treats a single
+    /// entry as a fixed language and detects automatically for multiple entries.
+    /// An empty list permits every language supported by the selected engine.
     public var autoLanguages: [String] {
         get { defaults.stringArray(forKey: Key.autoLanguages) ?? [] }
         set { defaults.set(newValue, forKey: Key.autoLanguages) }
-    }
-
-    public var whisperModel: String {
-        get { defaults.string(forKey: Key.whisperModel) ?? Self.defaultWhisperModel }
-        set { defaults.set(newValue, forKey: Key.whisperModel) }
     }
 
     public var keepModelLoaded: Bool {
@@ -121,11 +104,16 @@ public final class SettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.meetingConsentAcknowledged) }
     }
 
-    /// Local Whisper, Parakeet, or Nemotron; or Soniox streaming in the cloud.
+    /// Nemotron or Parakeet on this Mac, or Soniox in the cloud.
     public var asrEngine: String {
         get {
             let value = defaults.string(forKey: Key.asrEngine)?.lowercased()
-            return ["whisper", "parakeet", "nemotron", "soniox"].contains(value) ? value! : "whisper"
+            switch value {
+            case "parakeet": return "parakeet"
+            case "soniox": return "soniox"
+            // The retired Whisper setting resolves here as well.
+            default: return "nemotron"
+            }
         }
         set { defaults.set(newValue, forKey: Key.asrEngine) }
     }

@@ -16,7 +16,7 @@ final class MeetingProcessingOptionsTests: XCTestCase {
         XCTAssertFalse(options.shouldWarmLocalNotes)
         XCTAssertTrue(options.usesCloudSpeech)
         settings.dictationCleanupModel = "local"
-        settings.asrEngine = "whisper"
+        settings.asrEngine = "nemotron"
         XCTAssertEqual(options.notesProvider, .gpt5Nano, "A meeting snapshots its selected provider")
         XCTAssertEqual(options.speechEngine, "soniox")
     }

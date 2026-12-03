@@ -1,5 +1,4 @@
 import XCTest
-import WhisperKit
 @testable import VocaretCore
 
 final class MeetingLiveAPITests: XCTestCase {
@@ -17,7 +16,7 @@ final class MeetingLiveAPITests: XCTestCase {
             apiKey: apiKey, region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
             languageHints: ["en"], terms: [], enableSpeakerDiarization: true
         ), finalizationTimeout: .seconds(20))
-        let samples = try AudioProcessor.loadAudioAsFloatArray(fromPath: path)
+        let samples = try MeetingAudioFileReader.readSamples(from: URL(fileURLWithPath: path))
         XCTAssertGreaterThan(samples.count, 16_000)
         XCTAssertLessThan(samples.count, 16_000 * 40, "This live test has a bounded synthetic audio budget")
         try await session.start { _ in }

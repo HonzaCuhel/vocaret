@@ -5,7 +5,7 @@ This document states exactly what leaves the Mac in each mode.
 
 ## What leaves your Mac
 
-With **Nemotron, Whisper or Parakeet selected**, microphone audio and transcripts stay on
+With **Nemotron or Parakeet selected**, microphone audio and transcripts stay on
 the Mac. Speech recognition uses Core ML. Normal dictation makes no additional AI
 formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
@@ -52,30 +52,22 @@ and `openai.key` instead; the directory is mode `0700`, each file is mode
 There is no Vocaret analytics, telemetry, crash reporting, account, or operated
 server.
 
-**Optional model downloads:**
+**Model downloads**
 
-1. On first launch Vocaret downloads the speech-recognition model (~1.6 GB for
-   the default Whisper large-v3-turbo) from Hugging Face (`huggingface.co`,
-   repository `argmaxinc/whisperkit-coreml`) and its tokenizer files from the
-   matching `openai/whisper-*` repository (about 3 MB for the default model).
-   Both are cached under `~/Library/Application Support/Vocaret/Models/`,
-   outside iCloud-managed Documents. Updating from an older version downloads
-   the small tokenizer files once into this cache; it leaves the old cache alone.
-2. If you run `scripts/setup_llm.sh`, it downloads a language model (~2.4 GB)
-   from Hugging Face and installs `llama.cpp` via Homebrew.
-3. Only if you switch Settings → Speech engine to Parakeet: the NVIDIA Parakeet
-   TDT 0.6B v3 Core ML model (~500 MB) from Hugging Face (repository
-   `FluidInference/parakeet-tdt-0.6b-v3-coreml`).
+1. Nemotron Unified downloads its quantized streaming model from Hugging Face
+   ([Core ML conversion](https://huggingface.co/FluidInference/nemotron-labs-unified-asr-0.6b-coreml))
+   the first time you dictate. Batch transcription can download a separate
+   encoder from the same repository. Soniox recovery can use the batch model
+   for supported languages.
+2. Parakeet downloads the NVIDIA Parakeet TDT 0.6B v3
+   [Core ML model](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml)
+   the first time you use that engine.
+3. Running `scripts/setup_llm.sh` downloads the optional language model
+   (~2.4 GB) from Hugging Face and installs `llama.cpp` via Homebrew.
 
-4. Only if you select Nemotron Unified: the quantized NVIDIA Nemotron Unified
-   0.6B streaming Core ML model (about 620 MB) from Hugging Face
-   (`FluidInference/nemotron-labs-unified-asr-0.6b-coreml`), stored in the local
-   Models cache. Batch transcription can download a separate encoder from the
-   same repository. Audio and transcripts are processed on the Mac.
-
-After local model downloads, Nemotron/Whisper/Parakeet dictation and local Qwen meeting notes work
-offline. Soniox and GPT-5 nano each require networking and their own paid API
-access.
+Models are cached in `~/Library/Application Support/Vocaret/Models/`.
+Local dictation and meeting notes work offline after the applicable downloads.
+Soniox and GPT-5 nano require networking and their own paid API access.
 
 ## Live meetings
 

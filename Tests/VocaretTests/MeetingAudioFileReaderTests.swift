@@ -1,6 +1,5 @@
 import AVFoundation
 import XCTest
-import WhisperKit
 @testable import VocaretCore
 
 final class MeetingAudioFileReaderTests: XCTestCase {
@@ -20,18 +19,6 @@ final class MeetingAudioFileReaderTests: XCTestCase {
         XCTAssertEqual(Double(total) / 16_000, seconds, accuracy: 0.01)
         XCTAssertLessThanOrEqual(largest, 4_064)
         XCTAssertNil(try reader.next())
-    }
-
-    // Run in a separate XCTest process from the streaming test with time -l.
-    // This deliberately retains the old loading path as a reproducible baseline.
-    func testWholeFileMemoryBenchmarkBaseline() throws {
-        guard let value = ProcessInfo.processInfo.environment["VOCARET_AUDIO_BENCHMARK_SECONDS"],
-              let seconds = Double(value) else { throw XCTSkip("Opt-in synthetic memory benchmark") }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
-        defer { try? FileManager.default.removeItem(at: url) }
-        try writeFixture(url, seconds: seconds, sampleRate: 48_000, channels: 2)
-        let samples = try AudioProcessor.loadAudioAsFloatArray(fromPath: url.path)
-        XCTAssertEqual(Double(samples.count) / 16_000, seconds, accuracy: 0.01)
     }
 
     func testShortFinalBlockIsNotLost() throws {

@@ -176,6 +176,10 @@ public final class MeetingController {
 
             let settings = SettingsStore.shared
             let options = MeetingProcessingOptions(settings: settings)
+            guard options.usesCloudSpeech || Transcriber.configuredDecoder(for: options.speechEngine) != nil else {
+                HUD.shared.flash(TranscriberError.unsupportedLanguage.localizedDescription, seconds: 5)
+                return
+            }
             let configuration: SonioxConfiguration?
             if options.usesCloudSpeech {
                 do {
@@ -324,7 +328,7 @@ public final class MeetingController {
             let diarizationUnavailable = options.usesCloudSpeech && needsRecovery
             if options.usesCloudSpeech && needsRecovery {
                 localSpeechLease = true
-                await Transcriber.shared.beginMeeting(engine: "whisper")
+                await Transcriber.shared.beginMeeting(engine: Transcriber.localRecoveryEngine)
                 guard generation == owner, !Task.isCancelled else { return }
             }
             var recoveryFailed = systemCaptureFailed || micCaptureFailed
@@ -335,7 +339,7 @@ public final class MeetingController {
                 do {
                     let segments = try await Transcriber.shared.transcribeMeetingFile(
                         fileURL: speaker == .me ? micURL : systemURL,
-                        engine: options.usesCloudSpeech ? "whisper" : options.speechEngine
+                        engine: options.usesCloudSpeech ? Transcriber.localRecoveryEngine : options.speechEngine
                     )
                     guard generation == owner, !Task.isCancelled else { return }
                     if !result.recover(speaker, from: segments) { recoveryFailed = true }

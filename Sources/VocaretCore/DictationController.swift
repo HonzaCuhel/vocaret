@@ -88,7 +88,7 @@ public final class DictationController {
     private var finishingLiveAudioTask: Task<LiveTranscript, Error>?
     private var finishingLiveOwner: Int?
     private var recordingNotice: String?
-    private var recordingEngine = "whisper"
+    private var recordingEngine = "nemotron"
     private var recoveryRecording: DictationRecoveryRecording?
     private var finishingRecoveryRecording: DictationRecoveryRecording?
     private let makeLiveSession: ((SonioxConfiguration) -> any LiveTranscriptionSession)?
@@ -256,6 +256,10 @@ public final class DictationController {
             }
             guard state == .idle else { return }
             recordingEngine = SettingsStore.shared.asrEngine
+            guard recordingEngine == "soniox" || Transcriber.configuredDecoder(for: recordingEngine) != nil else {
+                HUD.shared.flash(TranscriberError.unsupportedLanguage.localizedDescription, seconds: 5)
+                return
+            }
             captureStarted = .now
             cloudPartialAt = captureStarted
             showsLocalPreview = false
@@ -627,7 +631,7 @@ public final class DictationController {
         finishingLiveAudioTask = audioTaskBeingFinalized
 
         MediaPauser.shared.resumeIfPaused()
-        let recordingSeconds = Double(activity.sampleCount) / MicRecorder.whisperSampleRate
+        let recordingSeconds = Double(activity.sampleCount) / MicRecorder.transcriptionSampleRate
         Log.info("Dictation stopped by \(trigger.rawValue) after \(recordingSeconds) seconds of captured audio")
         let transcriptionStarted = Date()
         let stoppedAt = ContinuousClock.now
@@ -847,12 +851,7 @@ public final class DictationController {
     }
 
     private static func localModelLabel(for engine: String) -> String {
-        let settings = SettingsStore.shared
-        if engine == "parakeet" { return ParakeetEngine.modelLabel }
-        if engine == "nemotron", NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil {
-            return NemotronEngine.modelLabel
-        }
-        return settings.whisperModel
+        Transcriber.configuredDecoder(for: engine)?.modelLabel ?? engine
     }
 
     private func registerCancelHotkey() {

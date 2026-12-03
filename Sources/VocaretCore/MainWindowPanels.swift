@@ -263,9 +263,8 @@ struct SettingsView: View {
         }
         Section(L("Transcription")) {
             Picker(L("Speech engine"), selection: $settings.asrEngine) {
-                Text("Whisper").tag("whisper")
-                Text("Parakeet").tag("parakeet")
                 Text("Nemotron Unified").tag("nemotron")
+                Text("Parakeet").tag("parakeet")
                 Text(L("Soniox Live")).tag("soniox")
             }
             Text(speechEngineDescription)
@@ -285,9 +284,7 @@ struct SettingsView: View {
             }
             if settings.language == "auto" {
                 DisclosureGroup(L("Detection languages")) {
-                    Text(L(settings.autoLanguages.isEmpty
-                        ? "No language restriction. German and other supported languages are detected automatically."
-                        : "Detection options depend on the selected speech engine."))
+                    Text(detectionLanguageDescription)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if !settings.autoLanguages.isEmpty {
@@ -344,17 +341,6 @@ struct SettingsView: View {
                     Text(L("Soniox streams dictation and meeting audio to the selected region. Meetings recognize individual speakers; microphone and call audio use separate streams. The key stays in protected storage on this Mac."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            } else if settings.asrEngine == "whisper" {
-                Picker(L("Speech model"), selection: $settings.whisperModel) {
-                    Text("Large v3 turbo — best for Czech (1.6 GB)").tag("openai_whisper-large-v3-v20240930")
-                    Text("Large v3 turbo, compressed (626 MB)").tag("openai_whisper-large-v3-v20240930_626MB")
-                    Text("Large v3 — slowest, most accurate (3 GB)").tag("openai_whisper-large-v3")
-                    if !Self.knownWhisperModels.contains(settings.whisperModel) {
-                        Text(L("Custom: ") + settings.whisperModel).tag(settings.whisperModel)
-                    }
-                }
-                Text(L("A new model downloads on next launch. Smaller models are much worse at Czech."))
-                    .font(.caption).foregroundStyle(.secondary)
             }
             if settings.asrEngine != "soniox" {
                 DisclosureGroup(L("Model options")) {
@@ -549,20 +535,32 @@ struct SettingsView: View {
         }
     }
 
-    static let knownWhisperModels = [
-        "openai_whisper-large-v3-v20240930", "openai_whisper-large-v3-v20240930_626MB", "openai_whisper-large-v3",
-    ]
+    private var detectionLanguageDescription: String {
+        if settings.autoLanguages.isEmpty {
+            return L("Detects any language supported by the speech engine.")
+        }
+        switch settings.asrEngine {
+        case "soniox":
+            return L("Soniox uses the selected languages as strict recognition hints.")
+        case "parakeet":
+            return L("Parakeet detects languages automatically. A single selection can help distinguish scripts.")
+        default:
+            return settings.autoLanguages.count == 1
+                ? L("Nemotron uses the selected language.")
+                : L("Nemotron detects among all supported languages. Select one language to limit detection.")
+        }
+    }
 
     private var speechEngineDescription: String {
         switch settings.asrEngine {
         case "soniox":
             return L("Live words appear while you speak. Audio is processed in your selected Soniox region.")
         case "nemotron":
-            return L("Live local dictation in 25 European languages. Downloads about 600 MB. Unsupported languages and multi-language restrictions use Whisper.")
+            return L("Live dictation on this Mac in 25 European languages. Downloads the model on first use.")
         case "parakeet":
             return L("Fast local transcription. Best for plain Czech; mixed English terms may be less accurate.")
         default:
-            return L("Accurate local transcription. Text appears after a pause or when you finish.")
+            return ""
         }
     }
 
@@ -723,7 +721,6 @@ public extension Notification.Name {
 struct SettingsSnapshot: Equatable {
     var language = SettingsStore.shared.language
     var autoLanguages = SettingsStore.shared.autoLanguages
-    var whisperModel = SettingsStore.shared.whisperModel
     var pushToTalk = SettingsStore.shared.pushToTalk
     var showHUD = SettingsStore.shared.showHUD
     var pauseMedia = SettingsStore.shared.pauseMediaWhileRecording
@@ -754,7 +751,6 @@ struct SettingsSnapshot: Equatable {
         let s = SettingsStore.shared
         if language != old.language { s.language = language }
         if autoLanguages != old.autoLanguages { s.autoLanguages = autoLanguages }
-        if whisperModel != old.whisperModel { s.whisperModel = whisperModel }
         if asrEngine != old.asrEngine { s.asrEngine = asrEngine }
         if asrEngine != old.asrEngine
             || (asrEngine == "nemotron" && (language != old.language || autoLanguages != old.autoLanguages)) {
