@@ -196,6 +196,8 @@ struct SettingsView: View {
             .accessibilityLabel(L("Settings categories"))
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
 
             Divider()
 

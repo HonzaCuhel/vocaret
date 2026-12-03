@@ -105,7 +105,7 @@ private struct RecorderTranscriptTextView: NSViewRepresentable {
         if revisedCharacters > 0 {
             let suffix = String(text.suffix(revisedCharacters))
             let length = suffix.utf16.count
-            result.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
+            result.addAttribute(.foregroundColor, value: NSColor.labelColor.withAlphaComponent(0.85),
                 range: NSRange(location: result.length - length, length: length))
         }
         view.textStorage?.setAttributedString(result)
