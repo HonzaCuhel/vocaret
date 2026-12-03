@@ -103,11 +103,14 @@ protocol MeetingSession: Sendable {
 
 final class MeetingTranscriptionSession: MeetingSession {
     typealias Decode = @Sendable ([Float], Double) async throws -> [SpokenSegment]
+    // Both tracks may arrive before a cold Core ML model is ready. Three
+    // minutes per track bounds pending PCM to about 22 MiB on Apple Silicon.
+    private static let maxLocalBufferedSamples = 16_000 * 2 * 180
     private let buffer: MeetingAudioBuffer
     private let task: Task<MeetingTranscriptionResult, Never>
 
     init(
-        maxBufferedSamples: Int = MeetingAudioBuffer.defaultMaxSamples,
+        maxBufferedSamples: Int = MeetingTranscriptionSession.maxLocalBufferedSamples,
         prepare: @escaping @Sendable () async -> Void = {},
         release: @escaping @Sendable () async -> Void = {},
         decode: @escaping Decode,
