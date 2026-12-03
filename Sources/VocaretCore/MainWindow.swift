@@ -33,6 +33,9 @@ public final class MainWindowController: NSObject, NSWindowDelegate {
 
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: L("Open Vocaret…"), action: #selector(AppDelegate.openMainWindowFromMenu), keyEquivalent: "o")
+        let settingsItem = appMenu.addItem(withTitle: L("Settings…"),
+            action: #selector(MainWindowController.openSettingsFromMenu), keyEquivalent: ",")
+        settingsItem.target = shared
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: L("Hide Vocaret"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
@@ -63,6 +66,10 @@ public final class MainWindowController: NSObject, NSWindowDelegate {
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = main
+    }
+
+    @objc private func openSettingsFromMenu(_ sender: Any?) {
+        show(section: .settings)
     }
 
     public func show(section: MainSection? = nil) {

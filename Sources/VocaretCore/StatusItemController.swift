@@ -1,7 +1,6 @@
 import AppKit
 
-/// Menu-bar icon + menu. Reflects dictation/meeting state and exposes the
-/// few settings worth toggling (language, AI cleanup, kept recordings).
+/// Menu-bar recording commands, status and quick access to settings.
 @MainActor
 public final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
@@ -47,15 +46,11 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.delegate = self
 
         stateItem.isEnabled = false
         menu.addItem(stateItem)
-
-        let openWindow = NSMenuItem(title: L("Open Vocaret…"), action: #selector(openMainWindow), keyEquivalent: "o")
-        openWindow.keyEquivalentModifierMask = [.command]
-        openWindow.target = self
-        menu.addItem(openWindow)
 
         // Shown only while Accessibility is missing — the one condition that
         // makes dictation look silently broken.
@@ -63,8 +58,6 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
         accessibilityWarningItem.target = self
         accessibilityWarningItem.action = #selector(fixAccessibility)
         menu.addItem(accessibilityWarningItem)
-
-        menu.addItem(.separator())
 
         // Menu items show the configured global hotkeys as a hint only (the
         // Carbon hotkeys do the actual work system-wide).
@@ -83,62 +76,74 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        copyLastItem.target = self
+        copyLastItem.action = #selector(copyLastTranscript)
+        menu.addItem(copyLastItem)
+
+        let openWindow = NSMenuItem(title: L("Open Vocaret…"), action: #selector(openMainWindow), keyEquivalent: "o")
+        openWindow.target = self
+        menu.addItem(openWindow)
+        let settings = NSMenuItem(title: L("Settings…"), action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+
+        let more = NSMenu()
+        more.autoenablesItems = false
         let languageMenu = NSMenu()
         for (title, code) in [("Auto-detect", "auto"), ("Čeština", "cs"), ("English", "en")] {
-            let item = NSMenuItem(title: title, action: #selector(selectLanguage(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: L(title), action: #selector(selectLanguage(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = code
             languageMenu.addItem(item)
         }
         let languageItem = NSMenuItem(title: L("Language"), action: nil, keyEquivalent: "")
         languageItem.submenu = languageMenu
-        menu.addItem(languageItem)
+        more.addItem(languageItem)
 
         let appearanceMenu = NSMenu()
         for option in Appearance.options {
-            let item = NSMenuItem(title: option.title, action: #selector(selectAppearance(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: L(option.title), action: #selector(selectAppearance(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = "appearance:" + option.id
             appearanceMenu.addItem(item)
         }
         let appearanceItem = NSMenuItem(title: L("Appearance"), action: nil, keyEquivalent: "")
         appearanceItem.submenu = appearanceMenu
-        menu.addItem(appearanceItem)
+        more.addItem(appearanceItem)
 
-        menu.addItem(makeToggle(title: L("Hold Hotkey to Talk (release inserts)"), action: #selector(togglePushToTalk)))
-        menu.addItem(makeToggle(title: L("Pause Music While Recording"), action: #selector(togglePauseMedia)))
-        menu.addItem(makeToggle(title: L("Structure Meetings with AI"), action: #selector(toggleCleanMeetings)))
-        menu.addItem(makeToggle(title: L("Keep Meeting Audio Files"), action: #selector(toggleKeepRecordings)))
-        menu.addItem(makeToggle(title: L("Start at Login"), action: #selector(toggleLoginItem)))
+        more.addItem(makeToggle(title: L("Hold Hotkey to Talk (release inserts)"), action: #selector(togglePushToTalk)))
+        more.addItem(makeToggle(title: L("Pause Music While Recording"), action: #selector(togglePauseMedia)))
+        more.addItem(makeToggle(title: L("Structure Meetings with AI"), action: #selector(toggleCleanMeetings)))
+        more.addItem(makeToggle(title: L("Keep Meeting Audio Files"), action: #selector(toggleKeepRecordings)))
+        more.addItem(makeToggle(title: L("Start at Login"), action: #selector(toggleLoginItem)))
 
-        menu.addItem(.separator())
+        more.addItem(.separator())
 
         let addWord = NSMenuItem(title: L("Add Word to Vocabulary…"), action: #selector(addVocabularyWord), keyEquivalent: "")
         addWord.target = self
-        menu.addItem(addWord)
+        more.addItem(addWord)
 
         let openVocabulary = NSMenuItem(title: L("Edit Vocabulary…"), action: #selector(openVocabularyFile), keyEquivalent: "")
         openVocabulary.target = self
-        menu.addItem(openVocabulary)
+        more.addItem(openVocabulary)
 
-        menu.addItem(.separator())
-
-        copyLastItem.title = L("Copy Last Dictation")
-        copyLastItem.target = self
-        copyLastItem.action = #selector(copyLastTranscript)
-        menu.addItem(copyLastItem)
+        more.addItem(.separator())
 
         let openHistory = NSMenuItem(title: L("Open Dictation History"), action: #selector(openDictationHistory), keyEquivalent: "")
         openHistory.target = self
-        menu.addItem(openHistory)
+        more.addItem(openHistory)
 
         let openFolder = NSMenuItem(title: L("Open Meetings Folder"), action: #selector(openMeetingsFolder), keyEquivalent: "")
         openFolder.target = self
-        menu.addItem(openFolder)
+        more.addItem(openFolder)
 
         let permissions = NSMenuItem(title: L("Check Permissions…"), action: #selector(checkPermissions), keyEquivalent: "")
         permissions.target = self
-        menu.addItem(permissions)
+        more.addItem(permissions)
+
+        let moreItem = NSMenuItem(title: L("More"), action: nil, keyEquivalent: "")
+        moreItem.submenu = more
+        menu.addItem(moreItem)
 
         menu.addItem(.separator())
         let quit = NSMenuItem(title: L("Quit Vocaret"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -164,14 +169,8 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
         let accessibilityOK = Permissions.accessibilityGranted(promptIfNeeded: false)
         accessibilityWarningItem.isHidden = accessibilityOK
 
-        if let last = TranscriptHistory.shared.last {
-            let preview = last.text.count > 40 ? String(last.text.prefix(40)) + "…" : last.text
-            copyLastItem.title = "Copy Last Dictation — “\(preview)”"
-            copyLastItem.isEnabled = true
-        } else {
-            copyLastItem.title = L("Copy Last Dictation")
-            copyLastItem.isEnabled = false
-        }
+        copyLastItem.title = L("Copy Last Dictation")
+        copyLastItem.isEnabled = TranscriptHistory.shared.last != nil
 
         let symbolName: String
         let stateText: String
@@ -190,33 +189,37 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
             stateText = L("Processing meeting…")
         default:
             symbolName = accessibilityOK ? "mic" : "mic.badge.xmark"
-            stateText = accessibilityOK
-                ? (settings.pushToTalk
-                    ? "Idle — hold \(settings.dictationHotkeyLabel) and speak"
-                    : "Idle — \(settings.dictationHotkeyLabel) to dictate")
-                : "Idle — needs Accessibility to type text"
+            stateText = ""
         }
         statusItem.button?.image = NSImage(
             systemSymbolName: symbolName,
             accessibilityDescription: "Vocaret"
         )
         stateItem.title = stateText
+        stateItem.isHidden = stateText.isEmpty
+        dictationItem.isEnabled = !CaptureState.isActive || dictation.state == .recording
+        meetingItem.isEnabled = !CaptureState.isActive || meeting.state == .recording
 
         dictationItem.title = (dictation.state == .recording ? L("Stop Dictation & Insert") : L("Start Dictation"))
-            + "  (\(settings.dictationHotkeyLabel))"
+            + "  \(settings.dictationHotkeyLabel)"
         meetingItem.title = (meeting.state == .recording ? L("Stop Meeting & Transcribe") : L("Start Meeting Transcription"))
-            + "  (\(settings.meetingHotkeyLabel))"
+            + "  \(settings.meetingHotkeyLabel)"
         cancelItem.isHidden = !CaptureState.isActive
 
-        for item in statusItem.menu?.items ?? [] {
+        if let menu = statusItem.menu { updateChecks(in: menu, settings: settings) }
+    }
+
+    private func updateChecks(in menu: NSMenu, settings: SettingsStore) {
+        for item in menu.items {
             if let code = item.representedObject as? String {
-                item.state = settings.language == code ? .on : .off
+                let selected = code.hasPrefix("appearance:")
+                    ? settings.appearance == String(code.dropFirst("appearance:".count))
+                    : settings.language == code
+                item.state = selected ? .on : .off
             }
             switch item.action {
             case #selector(togglePushToTalk): item.state = settings.pushToTalk ? .on : .off
-            case #selector(toggleShowHUD): item.state = settings.showHUD ? .on : .off
             case #selector(togglePauseMedia): item.state = settings.pauseMediaWhileRecording ? .on : .off
-            case #selector(toggleCleanDictation): item.state = settings.cleanDictation ? .on : .off
             case #selector(toggleCleanMeetings): item.state = settings.cleanMeetings ? .on : .off
             case #selector(toggleKeepRecordings): item.state = settings.keepRecordings ? .on : .off
             case #selector(toggleLoginItem):
@@ -224,17 +227,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
                 item.isEnabled = LoginItem.isBundled
             default: break
             }
-            if let submenu = item.submenu {
-                for subitem in submenu.items {
-                    if let code = subitem.representedObject as? String {
-                        if code.hasPrefix("appearance:") {
-                            subitem.state = settings.appearance == String(code.dropFirst("appearance:".count)) ? .on : .off
-                        } else {
-                            subitem.state = settings.language == code ? .on : .off
-                        }
-                    }
-                }
-            }
+            if let submenu = item.submenu { updateChecks(in: submenu, settings: settings) }
         }
     }
 
@@ -272,17 +265,6 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
         refresh()
     }
 
-    @objc private func toggleShowHUD() {
-        SettingsStore.shared.showHUD.toggle()
-        if !SettingsStore.shared.showHUD { HUD.shared.hide() }
-        refresh()
-    }
-
-    @objc private func toggleCleanDictation() {
-        SettingsStore.shared.cleanDictation.toggle()
-        refresh()
-    }
-
     @objc private func toggleCleanMeetings() {
         SettingsStore.shared.cleanMeetings.toggle()
         refresh()
@@ -306,7 +288,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
         people. Type it exactly as you want it written.
         """
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "e.g. WhisperKit"
+        field.placeholderString = "e.g. Core ML"
         alert.accessoryView = field
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
@@ -347,6 +329,10 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func openMainWindow() {
         MainWindowController.shared.show()
+    }
+
+    @objc private func openSettings() {
+        MainWindowController.shared.show(section: .settings)
     }
 
     @objc private func fixAccessibility() {

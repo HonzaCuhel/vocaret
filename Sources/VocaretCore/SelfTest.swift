@@ -675,7 +675,11 @@ public enum SelfTest {
     static func hudTest() async {
         let originalShowHUD = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = true
-        defer { SettingsStore.shared.showHUD = originalShowHUD }
+        HUD.shared.model.stopRecording = { HUD.shared.beginTranscribing(status: L("Transcribing"), hint: "") }
+        defer {
+            HUD.shared.model.stopRecording = nil
+            SettingsStore.shared.showHUD = originalShowHUD
+        }
         let dir = (outputURL?.deletingLastPathComponent() ?? FileManager.default.temporaryDirectory)
         HUD.shared.beginDictation(status: L("Preparing microphone…"), hint: L("Esc cancels"))
         check(HUD.shared.isPanelVisible, "[hud] hotkey immediately shows compact feedback")
@@ -720,6 +724,13 @@ public enum SelfTest {
         HUD.shared.updatePartial("A new meeting caption.")
         check(HUD.shared.panelSize.width <= RecorderTranscriptPresentation.panelWidth, "[hud] meeting uses the same compact panel")
         check(HUD.shared.model.partialText == "A new meeting caption.", "[hud] meeting caption stays visible")
+        SettingsStore.shared.showHUD = false
+        HUD.shared.setMeetingPanelVisible(false)
+        check(!HUD.shared.isPanelVisible, "[hud] meeting panel can be hidden during capture")
+        SettingsStore.shared.showHUD = true
+        HUD.shared.setMeetingPanelVisible(true)
+        check(HUD.shared.isPanelVisible && HUD.shared.model.partialText == "A new meeting caption.",
+              "[hud] showing the meeting panel restores the active transcript")
         HUD.shared.hide()
     }
 

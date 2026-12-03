@@ -15,6 +15,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.dictation.cancel()
             self?.meeting.cancel()
         }
+        HUD.shared.model.stopRecording = { [weak self] in
+            guard let self else { return }
+            if self.dictation.state == .recording { self.dictation.toggle() }
+            if self.meeting.state == .recording { self.meeting.toggle() }
+        }
         registerHotkeys()
         LLMCleaner.shared.reapStaleServer()
         MediaPauser.shared.primePermissions()

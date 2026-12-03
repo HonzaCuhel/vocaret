@@ -75,6 +75,16 @@ public final class HUD {
         }
     }
 
+    func setMeetingPanelVisible(_ visible: Bool) {
+        guard !isDictation, model.phase == .recording || model.phase == .transcribing else { return }
+        if visible {
+            present()
+        } else {
+            panel?.orderOut(nil)
+            hosting?.rootView = AnyView(EmptyView())
+        }
+    }
+
     public func hide() {
         generation += 1
         isDictation = false

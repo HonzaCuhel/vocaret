@@ -165,260 +165,52 @@ struct SettingsView: View {
     @State private var openAIKeyStatus: String?
     @State private var openAIKeyBusy = false
 
+    @AppStorage("lastSettingsPane") private var pane = Pane.dictation
+    @State private var showSonioxUsage = false
+
     enum HotkeyTarget { case dictation, meeting }
 
-    var body: some View {
-        Form {
-            Section(L("Shortcuts")) {
-                hotkeyRow(L("Dictation"), label: settings.dictationLabel, target: .dictation)
-                hotkeyRow(L("Meeting"), label: settings.meetingLabel, target: .meeting)
-                if let hotkeyProblem {
-                    Text(hotkeyProblem).font(.caption).foregroundStyle(.orange)
-                }
-                Toggle(L("Hold to talk (release inserts); a quick tap toggles"), isOn: $settings.pushToTalk)
-                Text(L("Changes to shortcuts apply after you restart Vocaret.")).font(.caption).foregroundStyle(.secondary)
-            }
-            Section(L("Transcription")) {
-                Picker(L("Speech engine"), selection: $settings.asrEngine) {
-                    Text("Whisper").tag("whisper")
-                    Text("Parakeet").tag("parakeet")
-                    Text("Nemotron Unified").tag("nemotron")
-                    Text(L("Soniox Live")).tag("soniox")
-                }
-                Text(speechEngineDescription)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    private enum Pane: String, CaseIterable {
+        case dictation, meetings, general, vocabulary, privacy
 
-                Picker(L("Transcribe"), selection: $settings.language) {
-                    Text(L("Auto-detect")).tag("auto")
-                    ForEach(L10n.detectableLanguages, id: \.code) { language in
-                        Text(language.name).tag(language.code)
-                    }
-                    // A value set via `defaults write` that is not in the list
-                    // would otherwise render as an empty pop-up.
-                    if settings.language != "auto", !L10n.detectableLanguages.contains(where: { $0.code == settings.language }) {
-                        Text(L("Custom: ") + settings.language).tag(settings.language)
-                    }
-                }
-                if settings.language == "auto" {
-                    DisclosureGroup(L("Detection languages")) {
-                        Text(L(settings.autoLanguages.isEmpty
-                            ? "No language restriction. German and other supported languages are detected automatically."
-                            : "Only the selected languages are used for detection."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if !settings.autoLanguages.isEmpty {
-                            Button(L("All supported languages")) { settings.autoLanguages = [] }
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading, spacing: 4) {
-                            ForEach(L10n.detectableLanguages, id: \.code) { lang in
-                                Toggle(lang.name, isOn: Binding(
-                                    get: { settings.autoLanguages.contains(lang.code) },
-                                    set: { on in
-                                        var set = settings.autoLanguages
-                                        if on { if !set.contains(lang.code) { set.append(lang.code) } } else { set.removeAll { $0 == lang.code } }
-                                        settings.autoLanguages = set
-                                    }
-                                )).toggleStyle(.checkbox)
-                            }
-                        }
-                        .padding(.top, 4)
-                    }
-                }
-
-                if settings.asrEngine == "soniox" {
-                    Picker(L("Processing region"), selection: $settings.sonioxRegion) {
-                        Text("European Union — requires an EU project key").tag("eu")
-                        Text("United States").tag("us")
-                    }
-                    if sonioxKeySaved {
-                        HStack {
-                            Label(L("Connected"), systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                            Spacer()
-                            Button(L("Disconnect"), role: .destructive) { removeSonioxKey() }
-                                .disabled(sonioxKeyBusy)
-                        }
-                        Divider()
-                        LabeledContent(L("Soniox spend this month")) {
-                            if let sonioxUsage {
-                                Text(sonioxUsage.formattedCostUSD)
-                                    .font(.system(size: 21, weight: .semibold, design: .rounded))
-                                    .monospacedDigit()
-                            } else if sonioxUsageBusy {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text("—").foregroundStyle(.secondary)
-                            }
-                        }
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            if let sonioxUsage {
-                                Text("\(sonioxUsage.requestCount) \(L("requests")) · \(sonioxUsage.formattedAudioDuration) \(L("audio"))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            } else if let sonioxUsageStatus {
-                                Text(sonioxUsageStatus)
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
-                            }
-                            Spacer()
-                            Button {
-                                Task { await refreshSonioxUsage() }
-                            } label: {
-                                Label(L("Refresh usage"), systemImage: "arrow.clockwise")
-                            }
-                            .labelStyle(.iconOnly)
-                            .controlSize(.small)
-                            .disabled(sonioxUsageBusy)
-                            .help(L("Refresh usage"))
-                        }
-                        Text(L("Exact stt-rt-v5 project usage from Soniox for the current UTC month."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        SecureField(L("Soniox API key"), text: $sonioxKeyEntry)
-                            .disabled(sonioxKeyBusy)
-                        HStack {
-                            Button(L("Connect")) { saveSonioxKey() }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(sonioxKeyBusy || sonioxKeyEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            if sonioxKeyBusy {
-                                ProgressView().controlSize(.small)
-                            }
-                            if let sonioxKeyStatus {
-                                Text(sonioxKeyStatus).font(.caption).foregroundStyle(.orange)
-                            }
-                        }
-                    }
-                    Text(L("Soniox streams dictation and meeting audio to the selected region. Meetings recognize individual speakers; microphone and call audio use separate streams. The key stays in protected storage on this Mac."))
-                        .font(.caption).foregroundStyle(.secondary)
-                } else if settings.asrEngine == "whisper" {
-                    Picker(L("Speech model"), selection: $settings.whisperModel) {
-                        Text("Large v3 turbo — best for Czech (1.6 GB)").tag("openai_whisper-large-v3-v20240930")
-                        Text("Large v3 turbo, compressed (626 MB)").tag("openai_whisper-large-v3-v20240930_626MB")
-                        Text("Large v3 — slowest, most accurate (3 GB)").tag("openai_whisper-large-v3")
-                        if !Self.knownWhisperModels.contains(settings.whisperModel) {
-                            Text(L("Custom: ") + settings.whisperModel).tag(settings.whisperModel)
-                        }
-                    }
-                    Text(L("A new model downloads on next launch. Smaller models are much worse at Czech."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section(L("Interface")) {
-                Picker(L("Interface language"), selection: $settings.uiLanguage) {
-                    Text(L("System")).tag("system"); Text("English").tag("en"); Text("Čeština").tag("cs")
-                }
-                Picker(L("Appearance"), selection: $settings.appearance) {
-                    ForEach(Appearance.options, id: \.id) { option in Text(L(option.title)).tag(option.id) }
-                }
-            }
-            Section(L("AI cleanup")) {
-                Toggle(L("Structure meeting notes with AI"), isOn: $settings.cleanMeetings)
-                if settings.cleanMeetings {
-                    Picker(L("Meeting notes model"), selection: $settings.dictationCleanupModel) {
-                        Text(L("Local Qwen3 4B")).tag("local")
-                        Text("OpenAI nano").tag("gpt-5-nano")
-                    }
-                    Text(settings.dictationCleanupModel == "gpt-5-nano"
-                         ? L("Meeting notes use GPT-5 nano. Dictation is delivered immediately without an AI editing request.")
-                         : L("Private local formatting. Requires the optional 2.4 GB model."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if settings.dictationCleanupModel == "gpt-5-nano" {
-                        if openAIKeySaved {
-                            HStack {
-                                Label(L("Connected"), systemImage: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
-                                Spacer()
-                                Button(L("Disconnect"), role: .destructive) { removeOpenAIKey() }
-                                    .disabled(openAIKeyBusy)
-                            }
-                        } else {
-                            SecureField(L("OpenAI API key"), text: $openAIKeyEntry)
-                                .disabled(openAIKeyBusy)
-                            HStack {
-                                Button(L("Connect")) { saveOpenAIKey() }
-                                    .buttonStyle(.borderedProminent)
-                                    .disabled(openAIKeyBusy || openAIKeyEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                if openAIKeyBusy { ProgressView().controlSize(.small) }
-                                if let openAIKeyStatus {
-                                    Text(openAIKeyStatus).font(.caption).foregroundStyle(.orange)
-                                }
-                            }
-                        }
-                        LabeledContent(L("Meeting API price"), value: "$0.05 / 1M input · $0.40 / 1M output tokens")
-                            .font(.caption)
-                        HStack {
-                            Text(L("The key stays in protected storage. If OpenAI is unavailable, dictation keeps the original text and meeting notes keep the raw transcript. Vocaret does not switch to a local model."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Link(L("OpenAI usage"), destination: URL(string: "https://platform.openai.com/usage")!)
-                                .font(.caption)
-                        }
-                    }
-                }
-                if settings.dictationCleanupModel == "local" {
-                    HStack {
-                        Circle().fill(model.llmAvailable ? Color.green : Color.orange).frame(width: 8, height: 8)
-                        Text(model.llmAvailable ? L("llama-server installed") : L("Not installed — run scripts/setup_llm.sh in the project folder"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Section(L("Vocabulary")) {
-                Text(L("One term per line. Vocaret always spells these your way, and the AI cleanup is told about them.")).font(.caption).foregroundStyle(.secondary)
-                TextEditor(text: $vocabularyText)
-                    .font(.system(.body, design: .monospaced))
-                    .frame(minHeight: 110)
-                HStack {
-                    Button(L("Save vocabulary")) {
-                        Vocabulary.shared.terms = vocabularyText.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                        Vocabulary.shared.save()
-                    }
-                    Text("\(Vocabulary.shared.learnedCorrections.count) corrections learned automatically").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section(L("Behaviour")) {
-                Toggle(L("Pause Spotify / Music while recording, resume after"), isOn: $settings.pauseMedia)
-                Toggle(L("Keep a history of dictations on this Mac"), isOn: $settings.keepDictationHistory)
-                Toggle(L("Keep raw meeting audio after transcribing"), isOn: $settings.keepRecordings)
-                Toggle(L(settings.asrEngine == "nemotron"
-                    ? "Keep Nemotron ready for one minute between uses"
-                    : "Keep the speech model loaded (faster, ~800 MB RAM)"), isOn: $settings.keepModelLoaded)
-                    .disabled(settings.asrEngine == "soniox")
-                Toggle(L("Start Vocaret at login"), isOn: $settings.startAtLogin)
-                    .disabled(!LoginItem.isBundled)
-                if !LoginItem.isBundled {
-                    Text(L("Available when running the built Vocaret.app (scripts/build_app.sh).")).font(.caption).foregroundStyle(.secondary)
-                } else if LoginItem.needsApproval {
-                    HStack {
-                        Text(L("macOS is waiting for your approval in System Settings → General → Login Items.")).font(.caption).foregroundStyle(.orange)
-                        Button(L("Open…")) { LoginItem.openSystemSettings() }.controlSize(.small)
-                    }
-                }
-            }
-            Section(L("Permissions")) {
-                HStack {
-                    Circle().fill(model.accessibilityGranted ? Color.green : Color.orange).frame(width: 8, height: 8)
-                    Text(model.accessibilityGranted ? L("Accessibility granted — text is typed at your cursor") : L("Accessibility missing — transcripts go to the clipboard"))
-                    Spacer()
-                    if !model.accessibilityGranted { Button(L("Fix…")) { _ = Permissions.accessibilityGranted(promptIfNeeded: true); Permissions.openAccessibilitySettings() } }
-                }
-                Button(L("Open Microphone settings")) { Permissions.openMicrophoneSettings() }
-                Button(L("Open System Audio Recording settings")) { Permissions.openAudioCaptureSettings() }
-            }
-            Section(L("Data")) {
-                LabeledContent(L("Dictation history"), value: TranscriptHistory.shared.fileURL.path)
-                LabeledContent(L("Meeting transcripts"), value: SettingsStore.shared.meetingsDir.path)
-                LabeledContent(L("Models"), value: SettingsStore.shared.modelsDir.path)
-                Text(dataFlowDescription)
-                    .font(.caption).foregroundStyle(.secondary)
+        var title: String {
+            switch self {
+            case .dictation: L("Dictation")
+            case .meetings: L("Meetings")
+            case .general: L("General")
+            case .vocabulary: L("Vocabulary")
+            case .privacy: L("Privacy")
             }
         }
-        .formStyle(.grouped)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker(L("Settings"), selection: $pane) {
+                ForEach(Pane.allCases, id: \.self) { pane in
+                    Text(pane.title).tag(pane)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel(L("Settings categories"))
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            Form {
+                switch pane {
+                case .dictation: dictationPane
+                case .meetings: meetingsPane
+                case .general: generalPane
+                case .vocabulary: vocabularyPane
+                case .privacy: privacyPane
+                }
+            }
+            .formStyle(.grouped)
+            .id(pane)
+        }
         .navigationTitle(L("Settings"))
         .onAppear {
             settings = SettingsSnapshot()
@@ -428,14 +220,15 @@ struct SettingsView: View {
             model.refreshStatus()
         }
         .onChange(of: settings) { old, new in new.apply(changedFrom: old) }
-        .task(id: "\(sonioxKeySaved)-\(settings.sonioxRegion)") {
-            if sonioxKeySaved {
+        .task(id: "\(pane.rawValue)-\(settings.asrEngine)-\(showSonioxUsage)-\(sonioxKeySaved)-\(settings.sonioxRegion)") {
+            if pane == .dictation, settings.asrEngine == "soniox", showSonioxUsage, sonioxKeySaved {
                 await refreshSonioxUsage()
-            } else {
+            } else if !sonioxKeySaved {
                 sonioxUsage = nil
                 sonioxUsageStatus = nil
             }
         }
+        .onChange(of: pane) { recordingHotkey = nil; hotkeyProblem = nil }
         .onDisappear { recordingHotkey = nil }
         .background(HotkeyRecorder(target: $recordingHotkey) { keyCode, modifiers in
             let label = HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers)
@@ -456,6 +249,304 @@ struct SettingsView: View {
             }
             recordingHotkey = nil
         })
+    }
+
+    @ViewBuilder private var dictationPane: some View {
+        Section(L("Shortcuts")) {
+            hotkeyRow(L("Dictation"), label: settings.dictationLabel, target: .dictation)
+            if let hotkeyProblem {
+                Text(hotkeyProblem).font(.caption).foregroundStyle(.orange)
+            }
+            Toggle(L("Hold to talk"), isOn: $settings.pushToTalk)
+                .help(L("Hold to talk (release inserts); a quick tap toggles"))
+            Text(L("Changes to shortcuts apply after you restart Vocaret.")).font(.caption).foregroundStyle(.secondary)
+        }
+        Section(L("Transcription")) {
+            Picker(L("Speech engine"), selection: $settings.asrEngine) {
+                Text("Whisper").tag("whisper")
+                Text("Parakeet").tag("parakeet")
+                Text("Nemotron Unified").tag("nemotron")
+                Text(L("Soniox Live")).tag("soniox")
+            }
+            Text(speechEngineDescription)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Picker(L("Spoken language"), selection: $settings.language) {
+                Text(L("Auto-detect")).tag("auto")
+                ForEach(L10n.detectableLanguages, id: \.code) { language in
+                    Text(language.name).tag(language.code)
+                }
+                // A value set via `defaults write` that is not in the list
+                // would otherwise render as an empty pop-up.
+                if settings.language != "auto", !L10n.detectableLanguages.contains(where: { $0.code == settings.language }) {
+                    Text(L("Custom: ") + settings.language).tag(settings.language)
+                }
+            }
+            if settings.language == "auto" {
+                DisclosureGroup(L("Detection languages")) {
+                    Text(L(settings.autoLanguages.isEmpty
+                        ? "No language restriction. German and other supported languages are detected automatically."
+                        : "Detection options depend on the selected speech engine."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if !settings.autoLanguages.isEmpty {
+                        Button(L("All supported languages")) { settings.autoLanguages = [] }
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading, spacing: 4) {
+                        ForEach(L10n.detectableLanguages, id: \.code) { lang in
+                            Toggle(lang.name, isOn: Binding(
+                                get: { settings.autoLanguages.contains(lang.code) },
+                                set: { on in
+                                    var set = settings.autoLanguages
+                                    if on { if !set.contains(lang.code) { set.append(lang.code) } } else { set.removeAll { $0 == lang.code } }
+                                    settings.autoLanguages = set
+                                }
+                            )).toggleStyle(.checkbox)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+
+            if settings.asrEngine == "soniox" {
+                Picker(L("Processing region"), selection: $settings.sonioxRegion) {
+                    Text(L("European Union")).tag("eu")
+                    Text(L("United States")).tag("us")
+                }
+                if sonioxKeySaved {
+                    HStack {
+                        Label(L("Connected"), systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button(L("Disconnect"), role: .destructive) { removeSonioxKey() }
+                            .disabled(sonioxKeyBusy)
+                    }
+                    DisclosureGroup(L("Soniox usage"), isExpanded: $showSonioxUsage) {
+                        sonioxUsageDetails
+                    }
+                } else {
+                    SecureField(L("Soniox API key"), text: $sonioxKeyEntry)
+                        .disabled(sonioxKeyBusy)
+                    HStack {
+                        Button(L("Connect")) { saveSonioxKey() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(sonioxKeyBusy || sonioxKeyEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if sonioxKeyBusy {
+                            ProgressView().controlSize(.small)
+                        }
+                        if let sonioxKeyStatus {
+                            Text(sonioxKeyStatus).font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                DisclosureGroup(L("Soniox privacy")) {
+                    Text(L("Soniox streams dictation and meeting audio to the selected region. Meetings recognize individual speakers; microphone and call audio use separate streams. The key stays in protected storage on this Mac."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if settings.asrEngine == "whisper" {
+                Picker(L("Speech model"), selection: $settings.whisperModel) {
+                    Text("Large v3 turbo — best for Czech (1.6 GB)").tag("openai_whisper-large-v3-v20240930")
+                    Text("Large v3 turbo, compressed (626 MB)").tag("openai_whisper-large-v3-v20240930_626MB")
+                    Text("Large v3 — slowest, most accurate (3 GB)").tag("openai_whisper-large-v3")
+                    if !Self.knownWhisperModels.contains(settings.whisperModel) {
+                        Text(L("Custom: ") + settings.whisperModel).tag(settings.whisperModel)
+                    }
+                }
+                Text(L("A new model downloads on next launch. Smaller models are much worse at Czech."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if settings.asrEngine != "soniox" {
+                DisclosureGroup(L("Model options")) {
+                    Toggle(L(settings.asrEngine == "nemotron"
+                        ? "Keep Nemotron ready for one minute between uses"
+                        : "Keep the speech model loaded (faster, uses more memory)"), isOn: $settings.keepModelLoaded)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var meetingsPane: some View {
+        Section(L("Shortcuts")) {
+            hotkeyRow(L("Meeting"), label: settings.meetingLabel, target: .meeting)
+            if let hotkeyProblem {
+                Text(hotkeyProblem).font(.caption).foregroundStyle(.orange)
+            }
+            Text(L("Changes to shortcuts apply after you restart Vocaret.")).font(.caption).foregroundStyle(.secondary)
+        }
+        Section(L("Recording")) {
+            Toggle(L("Show floating panel"), isOn: $settings.showHUD)
+            Toggle(L("Keep raw meeting audio after transcribing"), isOn: $settings.keepRecordings)
+        }
+        Section(L("Meeting notes")) {
+            Toggle(L("Structure meeting notes with AI"), isOn: $settings.cleanMeetings)
+            if settings.cleanMeetings {
+                Picker(L("Meeting notes model"), selection: $settings.dictationCleanupModel) {
+                    Text(L("Local Qwen3 4B")).tag("local")
+                    Text("OpenAI nano").tag("gpt-5-nano")
+                }
+                Text(settings.dictationCleanupModel == "gpt-5-nano"
+                     ? L("Meeting notes use GPT-5 nano. Dictation is delivered immediately without an AI editing request.")
+                     : L("Private local formatting. Requires the optional 2.4 GB model."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if settings.dictationCleanupModel == "gpt-5-nano" {
+                    if openAIKeySaved {
+                        HStack {
+                            Label(L("Connected"), systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Spacer()
+                            Button(L("Disconnect"), role: .destructive) { removeOpenAIKey() }
+                                .disabled(openAIKeyBusy)
+                        }
+                    } else {
+                        SecureField(L("OpenAI API key"), text: $openAIKeyEntry)
+                            .disabled(openAIKeyBusy)
+                        HStack {
+                            Button(L("Connect")) { saveOpenAIKey() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(openAIKeyBusy || openAIKeyEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            if openAIKeyBusy { ProgressView().controlSize(.small) }
+                            if let openAIKeyStatus {
+                                Text(openAIKeyStatus).font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                    LabeledContent(L("Meeting API price"), value: "$0.05 / 1M input · $0.40 / 1M output tokens")
+                        .font(.caption)
+                    HStack {
+                        Text(L("The key stays in protected storage. If OpenAI is unavailable, dictation keeps the original text and meeting notes keep the raw transcript. Vocaret does not switch to a local model."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Link(L("OpenAI usage"), destination: URL(string: "https://platform.openai.com/usage")!)
+                            .font(.caption)
+                    }
+                }
+            }
+            if settings.cleanMeetings, settings.dictationCleanupModel == "local" {
+                HStack {
+                    Circle().fill(model.llmAvailable ? Color.green : Color.orange).frame(width: 8, height: 8)
+                    Text(model.llmAvailable ? L("llama-server installed") : L("Not installed — run scripts/setup_llm.sh in the project folder"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var generalPane: some View {
+        Section(L("Interface")) {
+            Picker(L("Interface language"), selection: $settings.uiLanguage) {
+                Text(L("System")).tag("system"); Text("English").tag("en"); Text("Čeština").tag("cs")
+            }
+            Picker(L("Appearance"), selection: $settings.appearance) {
+                ForEach(Appearance.options, id: \.id) { option in Text(L(option.title)).tag(option.id) }
+            }
+        }
+        Section(L("Behaviour")) {
+            Toggle(L("Pause Spotify / Music while recording, resume after"), isOn: $settings.pauseMedia)
+            Toggle(L("Start Vocaret at login"), isOn: $settings.startAtLogin)
+                .disabled(!LoginItem.isBundled)
+            if !LoginItem.isBundled {
+                Text(L("Available when running the built Vocaret.app (scripts/build_app.sh).")).font(.caption).foregroundStyle(.secondary)
+            } else if LoginItem.needsApproval {
+                HStack {
+                    Text(L("macOS is waiting for your approval in System Settings → General → Login Items.")).font(.caption).foregroundStyle(.orange)
+                    Button(L("Open…")) { LoginItem.openSystemSettings() }.controlSize(.small)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var vocabularyPane: some View {
+        Section(L("Vocabulary")) {
+            Text(L("One term per line. Vocaret always spells these your way, and the AI cleanup is told about them.")).font(.caption).foregroundStyle(.secondary)
+            TextEditor(text: $vocabularyText)
+                .font(.system(.body, design: .monospaced))
+                .frame(minHeight: 144)
+                .accessibilityLabel(L("Vocabulary"))
+            HStack {
+                Button(L("Save vocabulary")) {
+                    Vocabulary.shared.terms = vocabularyText.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    Vocabulary.shared.save()
+                }
+                Text("\(Vocabulary.shared.learnedCorrections.count) \(L("corrections learned automatically"))").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var privacyPane: some View {
+        Section(L("Permissions")) {
+            HStack {
+                Circle().fill(model.accessibilityGranted ? Color.green : Color.orange).frame(width: 8, height: 8)
+                Text(model.accessibilityGranted ? L("Accessibility granted — text is typed at your cursor") : L("Accessibility missing — transcripts go to the clipboard"))
+                Spacer()
+                if !model.accessibilityGranted { Button(L("Fix…")) { _ = Permissions.accessibilityGranted(promptIfNeeded: true); Permissions.openAccessibilitySettings() } }
+            }
+            Button(L("Open Microphone settings")) { Permissions.openMicrophoneSettings() }
+            Button(L("Open System Audio Recording settings")) { Permissions.openAudioCaptureSettings() }
+        }
+        Section(L("Data")) {
+            Toggle(L("Keep a history of dictations on this Mac"), isOn: $settings.keepDictationHistory)
+            Text(dataFlowDescription)
+                .font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup(L("Storage locations")) {
+                ForEach(storageLocations, id: \.title) { location in
+                    LabeledContent(L(location.title)) {
+                        Text(location.url.path).textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
+    private var storageLocations: [(title: String, url: URL)] {
+        [
+            ("Dictation history", TranscriptHistory.shared.fileURL),
+            ("Meeting transcripts", SettingsStore.shared.meetingsDir),
+            ("Models", SettingsStore.shared.modelsDir),
+        ]
+    }
+
+    private var sonioxUsageDetails: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LabeledContent(L("Soniox spend this month")) {
+                if let sonioxUsage {
+                    Text(sonioxUsage.formattedCostUSD)
+                        .font(.system(size: 21, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                } else if sonioxUsageBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("—").foregroundStyle(.secondary)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let sonioxUsage {
+                    Text("\(sonioxUsage.requestCount) \(L("requests")) · \(sonioxUsage.formattedAudioDuration) \(L("audio"))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let sonioxUsageStatus {
+                    Text(sonioxUsageStatus)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                Spacer()
+                Button {
+                    Task { await refreshSonioxUsage() }
+                } label: {
+                    Label(L("Refresh usage"), systemImage: "arrow.clockwise")
+                }
+                .labelStyle(.iconOnly)
+                .controlSize(.small)
+                .disabled(sonioxUsageBusy)
+                .help(L("Refresh usage"))
+            }
+            Text(L("Exact stt-rt-v5 project usage from Soniox for the current UTC month."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     static let knownWhisperModels = [
@@ -671,7 +762,10 @@ struct SettingsSnapshot: Equatable {
         }
         if sonioxRegion != old.sonioxRegion { s.sonioxRegion = sonioxRegion }
         if pushToTalk != old.pushToTalk { s.pushToTalk = pushToTalk }
-        if showHUD != old.showHUD { s.showHUD = showHUD }
+        if showHUD != old.showHUD {
+            s.showHUD = showHUD
+            HUD.shared.setMeetingPanelVisible(showHUD)
+        }
         if appearance != old.appearance { Appearance.set(appearance) }
         if pauseMedia != old.pauseMedia { s.pauseMediaWhileRecording = pauseMedia }
         if cleanDictation != old.cleanDictation { s.cleanDictation = cleanDictation }
