@@ -33,7 +33,10 @@ if (video?.canPlayType("video/mp4")) {
   });
 
   const updateChapter = () => {
-    const active = chapters.findLast((chapter) => Number(chapter.dataset.chapter) <= video.currentTime);
+    let active = chapters[0];
+    for (const chapter of chapters) {
+      if (Number(chapter.dataset.chapter) <= video.currentTime) active = chapter;
+    }
     if (!notes.contains(document.activeElement)) {
       for (const workflow of workflows) {
         workflow.hidden = workflow.dataset.workflow !== active.dataset.chapter;
