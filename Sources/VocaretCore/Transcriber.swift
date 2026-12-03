@@ -21,6 +21,10 @@ public actor Transcriber {
     /// a second download/CoreML load of the same model.
     private var loadTask: Task<WhisperKit, Error>?
     private var unloadTask: Task<Void, Never>?
+    private let nemotronIdleDelay: Duration
+    private var nemotronIdleTask: Task<Void, Never>?
+    private var activeStreamingDictations = 0
+    private var activePreparations = 0
     /// Invalidates an in-flight load if the user switches engines while the
     /// underlying framework is inside a cancellation-insensitive operation.
     private var modelGeneration = 0
@@ -28,16 +32,25 @@ public actor Transcriber {
     private var decodeInProgress = false
     private var decodeWaiters: [CheckedContinuation<Void, Never>] = []
 
+    init(nemotronIdleDelay: Duration = .seconds(60)) {
+        self.nemotronIdleDelay = nemotronIdleDelay
+    }
+
     // Actors reenter at await; Core ML inference still needs explicit exclusion
     // when live meetings and dictation share the selected model.
     private func acquireDecode() async {
+        cancelNemotronIdleUnload()
         if !decodeInProgress { decodeInProgress = true; return }
         await withCheckedContinuation { decodeWaiters.append($0) }
     }
 
     private func releaseDecode() {
-        if decodeWaiters.isEmpty { decodeInProgress = false }
-        else { decodeWaiters.removeFirst().resume() }
+        if decodeWaiters.isEmpty {
+            decodeInProgress = false
+            scheduleNemotronIdleUnload()
+        } else {
+            decodeWaiters.removeFirst().resume()
+        }
     }
 
     public var isReady: Bool {
@@ -66,6 +79,8 @@ public actor Transcriber {
         let settings = SettingsStore.shared
         guard settings.keepModelLoaded else { return }
         let engine = settings.asrEngine
+        beginPreparation()
+        defer { endPreparation() }
         if engine == "nemotron", let language = nemotronLanguage {
             if await NemotronEngine.shared.prepareStreaming(language: language) { return }
             guard language == nemotronLanguage else { return }
@@ -80,18 +95,24 @@ public actor Transcriber {
     ) async throws -> String? {
         unloadTask?.cancel()
         unloadTask = nil
-        defer { scheduleUnloadIfConfigured() }
+        cancelNemotronIdleUnload()
+        activeStreamingDictations += 1
+        defer {
+            activeStreamingDictations -= 1
+            scheduleNemotronIdleUnload()
+        }
+        guard !Task.isCancelled, await NemotronEngine.shared.prepareStreaming(language: language) else { return nil }
+        try Task.checkCancellation()
         return try await NemotronEngine.shared.streamDictation(buffer, language: language, partial: partial)
     }
 
     func applyModelResidencyPreference() async {
-        if SettingsStore.shared.keepModelLoaded {
-            await preloadCloudFallback()
+        let settings = SettingsStore.shared
+        if ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.asrEngine, keepLoaded: settings.keepModelLoaded) {
             await preloadForDictation()
-        } else {
-            await NemotronEngine.shared.unloadStreaming()
-            scheduleUnloadIfConfigured()
         }
+        scheduleNemotronIdleUnload()
+        scheduleUnloadIfConfigured()
     }
 
     private var nemotronLanguage: NemotronUnifiedLanguage? {
@@ -110,13 +131,9 @@ public actor Transcriber {
         return await NemotronEngine.shared.isReady(language: language)
     }
 
-    func preloadCloudFallback() async {
-        guard SettingsStore.shared.asrEngine == "soniox", SettingsStore.shared.keepModelLoaded,
-              let language = cachedCloudFallbackLanguage else { return }
-        await NemotronEngine.shared.prepare(language: language)
-    }
-
     private func prepare(engine: String) async {
+        beginPreparation()
+        defer { endPreparation() }
         switch ModelLifecyclePolicy.preloadTarget(engine: engine) {
         case .none: return
         case .parakeet: await ParakeetEngine.shared.preload()
@@ -131,6 +148,7 @@ public actor Transcriber {
     /// silent stretches. Soniox meetings acquire this lease only for recovery.
     func beginMeeting(engine: String) async {
         activeMeetings += 1
+        cancelNemotronIdleUnload()
         unloadTask?.cancel()
         unloadTask = nil
         await prepare(engine: engine)
@@ -139,8 +157,9 @@ public actor Transcriber {
     func endMeeting() async {
         activeMeetings = max(0, activeMeetings - 1)
         guard activeMeetings == 0 else { return }
-        if SettingsStore.shared.asrEngine == "soniox" { await unload(keepingNemotron: SettingsStore.shared.keepModelLoaded) }
+        if SettingsStore.shared.asrEngine == "soniox" { await unload(keepingNemotron: true) }
         else { scheduleUnloadIfConfigured() }
+        scheduleNemotronIdleUnload()
     }
 
     func transcribeMeetingChunk(samples: [Float], offset: Double, engine: String) async throws -> [SpokenSegment] {
@@ -161,6 +180,7 @@ public actor Transcriber {
         unloadTask = nil
         whisper = nil
         _lastLanguage = nil
+        if !keepingNemotron { cancelNemotronIdleUnload() }
         await ParakeetEngine.shared.unload()
         if !keepingNemotron { await NemotronEngine.shared.unload() }
         Log.info("Whisper model unloaded")
@@ -176,16 +196,13 @@ public actor Transcriber {
             compatibleLanguage: nemotronLanguage != nil, cached: cachedCloudFallbackLanguage != nil,
             keepLoaded: settings.keepModelLoaded)
         await unload(keepingNemotron: keepNemotron)
-        guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine),
-              settings.keepModelLoaded else { return }
+        guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine) else { return }
         if engine == "soniox" {
-            await NemotronEngine.shared.unloadStreaming()
-            await preloadCloudFallback()
-        } else if engine == "nemotron" {
-            Task { await preloadForDictation() }
-        } else {
+            await NemotronEngine.shared.unloadStreamingIfIdle()
+        } else if ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: engine, keepLoaded: settings.keepModelLoaded) {
             await prepare(engine: engine)
         }
+        scheduleNemotronIdleUnload()
     }
 
     private enum Decoder {
@@ -268,7 +285,8 @@ public actor Transcriber {
             currentGeneration: modelGeneration,
             currentEngine: SettingsStore.shared.asrEngine
         ) else { return }
-        await unload(keepingNemotron: SettingsStore.shared.keepModelLoaded)
+        await unload(keepingNemotron: true)
+        scheduleNemotronIdleUnload()
     }
 
     /// Meeting path: audio file in, timestamped segments out. Always chunked
@@ -505,6 +523,40 @@ public actor Transcriber {
         return kit
     }
 
+    private func beginPreparation() {
+        activePreparations += 1
+        cancelNemotronIdleUnload()
+    }
+
+    private func endPreparation() {
+        activePreparations -= 1
+        scheduleNemotronIdleUnload()
+    }
+
+    private var localModelsInUse: Bool {
+        activeMeetings > 0 || activeStreamingDictations > 0 || activePreparations > 0 || decodeInProgress
+    }
+
+    private func cancelNemotronIdleUnload() {
+        nemotronIdleTask?.cancel()
+        nemotronIdleTask = nil
+    }
+
+    private func scheduleNemotronIdleUnload() {
+        guard !localModelsInUse else { return }
+        cancelNemotronIdleUnload()
+        let delay = SettingsStore.shared.keepModelLoaded ? nemotronIdleDelay : .zero
+        nemotronIdleTask = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            await self?.unloadIdleNemotron()
+        }
+    }
+
+    private func unloadIdleNemotron() async {
+        guard !Task.isCancelled, !localModelsInUse else { return }
+        await NemotronEngine.shared.unloadIfIdle()
+    }
+
     /// When the user opts out of keeping the model resident, drop it after
     /// 10 idle minutes so the RAM (mostly mmapped weights) is fully returned.
     private func scheduleUnloadIfConfigured() {
@@ -512,9 +564,13 @@ public actor Transcriber {
         unloadTask?.cancel()
         unloadTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 600 * 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            await self?.unload()
+            await self?.unloadInactiveModels()
         }
+    }
+
+    private func unloadInactiveModels() async {
+        guard !Task.isCancelled, !localModelsInUse, !SettingsStore.shared.keepModelLoaded else { return }
+        await unload()
     }
 
     // MARK: - Options

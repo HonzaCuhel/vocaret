@@ -27,19 +27,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             MainWindowController.shared.show()
         }
 
-        // Warm the selected local engine or a cached Soniox backup in the
-        // background. Never download a new local model solely for cloud mode.
-        Task { await Transcriber.shared.preloadCloudFallback() }
+        // Nemotron is loaded on first use, including when Soniox needs it for recovery.
         Task { @MainActor in
             let settings = SettingsStore.shared
             let target = ModelLifecyclePolicy.preloadTarget(engine: settings.asrEngine)
-            if target != .none, settings.keepModelLoaded {
+            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.asrEngine,
+                keepLoaded: settings.keepModelLoaded)
+            if preloads {
                 await Transcriber.shared.preloadForDictation()
             }
             let ready: Bool
             if target == .none {
                 ready = await Transcriber.shared.isReady
-            } else if !settings.keepModelLoaded {
+            } else if !preloads {
                 ready = true
             } else {
                 ready = await Transcriber.shared.isReady

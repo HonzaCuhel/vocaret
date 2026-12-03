@@ -16,6 +16,7 @@ actor NemotronEngine {
     private var streamingLoadTask: Task<StreamingUnifiedAsrManager, Error>?
     private var streamingGeneration = 0
     private var streamingInUse = false
+    private var offlineUsers = 0
 
     private static let modelDirectory = "nemotron-labs-unified-asr/coreml"
     private static let streamingCache = "StreamingDictation"
@@ -62,6 +63,8 @@ actor NemotronEngine {
     }
 
     func transcribe(samples: [Float], language: NemotronUnifiedLanguage) async throws -> String {
+        offlineUsers += 1
+        defer { offlineUsers -= 1 }
         let model = try await ensureLoaded(language: language)
         try Task.checkCancellation()
         return try await model.transcribe(samples)
@@ -198,6 +201,18 @@ actor NemotronEngine {
         if committed.isEmpty { return tail }
         if tail.isEmpty { return committed }
         return committed + " " + tail
+    }
+
+    func unloadIfIdle() {
+        guard !Task.isCancelled, !streamingInUse, offlineUsers == 0,
+              streamingLoadTask == nil, loadTask == nil, streamingManager != nil || manager != nil else { return }
+        unload()
+        Log.info("Nemotron models released after inactivity")
+    }
+
+    func unloadStreamingIfIdle() {
+        guard !streamingInUse, streamingLoadTask == nil else { return }
+        unloadStreaming()
     }
 
     func unload() {

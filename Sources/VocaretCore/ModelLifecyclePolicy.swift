@@ -27,6 +27,14 @@ enum ModelLifecyclePolicy {
         }
     }
 
+    static func shouldPreloadOnLaunch(engine: String, keepLoaded: Bool) -> Bool {
+        guard keepLoaded else { return false }
+        switch preloadTarget(engine: engine) {
+        case .whisper, .parakeet: return true
+        case .none, .nemotron: return false
+        }
+    }
+
     static func keepsNemotronWarm(
         engine: String, compatibleLanguage: Bool, cached: Bool, keepLoaded: Bool
     ) -> Bool {

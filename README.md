@@ -132,8 +132,12 @@ automatic mode. Local dictation streams text as you speak and refreshes the
 language context at natural pauses. The streaming model is about 620 MB.
 Batch transcription can download a separate encoder. An explicit single language is used as a prompt. Explicit
 unsupported languages and hard restrictions to multiple languages use Whisper.
-The first local preparation can take longer; leave **Keep the speech model loaded**
-on to avoid a model load in the hotkey path.
+Nemotron loads when local dictation, meeting transcription, or cloud recovery
+needs it. The first dictation after an idle period may wait for Core ML. Vocaret
+starts recording immediately and buffers up to one minute for live transcription
+while the model loads. **Keep Nemotron ready for one minute between uses** keeps
+the model warm for a minute of inactivity. Turning it off releases the model
+after the active work ends.
 Automatic detection is unrestricted by default, including German. Choose a
 fixed language or a restricted set under **Settings → Detection languages**
 when needed; previously saved restrictions are preserved. Selected languages use Soniox's
@@ -145,9 +149,9 @@ the retained audio is transcribed locally after you release the shortcut.
 Dictation starts as soon as the microphone is ready, while Soniox connects in
 parallel. Up to 12 seconds of audio are buffered in 100 ms packets. The
 dictation stream uses 16 kHz, 16-bit mono PCM. Stalled
-dictation sends time out after 2 seconds when the local backup is ready. With a compatible batch
-Nemotron encoder already cached and **Keep the speech model loaded** enabled, the app keeps that
-model ready across engine switches. If cloud captions lag, the panel continues
+dictation sends time out after 2 seconds when the local backup is ready.
+Soniox does not preload a local model. If a compatible Nemotron backup is
+already warm from recent recovery, the panel continues
 with local captions until Soniox catches up. If a local caption is still active
 on release, Nemotron starts recovery while Soniox has 250 ms to return a final
 result. With a cloud caption and a ready backup, the deadline is 1.2 seconds.

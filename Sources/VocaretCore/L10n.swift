@@ -209,6 +209,8 @@ public enum L10n {
         "Pause Spotify / Music while recording, resume after": "Pozastavit Spotify / Hudbu při nahrávání, poté obnovit",
         "Keep a history of dictations on this Mac": "Ukládat historii diktátů na tomto Macu",
         "Keep raw meeting audio after transcribing": "Ponechat surový zvuk schůzek po přepisu",
+        "Keep Nemotron ready for one minute between uses": "Držet Nemotron připravený jednu minutu po použití",
+        "Loading local speech model…": "Načítám místní model řeči…",
         "Keep the speech model loaded (faster, ~800 MB RAM)": "Držet model řeči načtený (rychlejší, ~800 MB RAM)",
         "Start Vocaret at login": "Spouštět Vocaret po přihlášení",
         "Appearance": "Vzhled", "Follow System": "Podle systému", "Light": "Světlý", "Dark": "Tmavý",

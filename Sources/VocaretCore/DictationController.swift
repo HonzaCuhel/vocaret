@@ -283,7 +283,8 @@ public final class DictationController {
                     let settings = SettingsStore.shared
                     if recordingEngine == "nemotron",
                        let language = NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) {
-                        let buffer = LiveAudioChunkBuffer(capacity: 30)
+                        // Keep up to a minute of audio while Core ML brings up a cold model.
+                        let buffer = LiveAudioChunkBuffer(capacity: 600)
                         liveAudioBuffer = buffer
                         recorder.onSamples = { buffer.yield($0) }
                         liveAudioTask = Task { [weak self] in
@@ -431,11 +432,18 @@ public final class DictationController {
     private func streamLocalDictation(
         owner: Int, language: NemotronUnifiedLanguage, buffer: LiveAudioChunkBuffer
     ) async throws -> LiveTranscript {
+        let warming = await !NemotronEngine.shared.streamingIsReady(language: language)
+        if warming, startupGeneration == owner, state == .recording, recordingNotice == nil {
+            HUD.shared.update(L("Loading local speech model…"))
+        }
         do {
             let text = try await Transcriber.shared.streamLocalDictation(buffer, language: language) { [weak self] partial in
                 await MainActor.run { [weak self] in
                     guard let self, self.startupGeneration == owner, self.state == .recording,
                           self.liveAudioBuffer === buffer else { return }
+                    if warming, self.recordingNotice == nil, HUD.shared.model.partialText.isEmpty {
+                        HUD.shared.update(L("Local transcription"))
+                    }
                     self.publishCaption(partial, source: "Nemotron streaming")
                 }
             }
@@ -646,7 +654,11 @@ public final class DictationController {
                 var cloudRecovery: Task<(text: String, language: String?, model: String), Error>?
                 defer { cloudRecovery?.cancel() }
                 if let audioTaskBeingFinalized, engine == "nemotron" {
-                    localStreamResult = try await audioTaskBeingFinalized.value
+                    if hasLocalSpeech {
+                        localStreamResult = try await audioTaskBeingFinalized.value
+                    } else {
+                        audioTaskBeingFinalized.cancel()
+                    }
                 } else if let audioTaskBeingFinalized {
                     let fallbackReady = await Transcriber.shared.cloudFallbackIsReady()
                     if fallbackReady && localPreviewWasActive && hasLocalSpeech {

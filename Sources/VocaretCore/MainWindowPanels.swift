@@ -385,7 +385,9 @@ struct SettingsView: View {
                 Toggle(L("Pause Spotify / Music while recording, resume after"), isOn: $settings.pauseMedia)
                 Toggle(L("Keep a history of dictations on this Mac"), isOn: $settings.keepDictationHistory)
                 Toggle(L("Keep raw meeting audio after transcribing"), isOn: $settings.keepRecordings)
-                Toggle(L("Keep the speech model loaded (faster, ~800 MB RAM)"), isOn: $settings.keepModelLoaded)
+                Toggle(L(settings.asrEngine == "nemotron"
+                    ? "Keep Nemotron ready for one minute between uses"
+                    : "Keep the speech model loaded (faster, ~800 MB RAM)"), isOn: $settings.keepModelLoaded)
                     .disabled(settings.asrEngine == "soniox")
                 Toggle(L("Start Vocaret at login"), isOn: $settings.startAtLogin)
                     .disabled(!LoginItem.isBundled)

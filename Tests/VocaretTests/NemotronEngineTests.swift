@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import VocaretCore
 
@@ -8,6 +9,77 @@ final class NemotronEngineTests: XCTestCase {
         XCTAssertEqual(NemotronEngine.language(selected: "auto", allowed: ["cs"]), .cs)
         XCTAssertNil(NemotronEngine.language(selected: "auto", allowed: ["cs", "en"]))
         XCTAssertNil(NemotronEngine.language(selected: "vi", allowed: []))
+    }
+
+    func testModelLoadsOnDemandAndReleasesAfterDictationAndMeetings() async throws {
+        guard let path = ProcessInfo.processInfo.environment["VOCARET_NEMOTRON_IDLE_WAV"] else {
+            throw XCTSkip("Opt-in real Core ML residency test with a synthetic fixture")
+        }
+        let settings = SettingsStore.shared
+        guard NemotronEngine.hasCachedStreamingModel(in: settings.modelsDir),
+              NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
+            throw XCTSkip("Requires both local model caches")
+        }
+        let previous = settings.keepModelLoaded
+        let previousLanguage = settings.language
+        let previousAllowed = settings.autoLanguages
+        defer {
+            settings.keepModelLoaded = previous
+            settings.language = previousLanguage
+            settings.autoLanguages = previousAllowed
+        }
+        settings.keepModelLoaded = true
+        settings.language = "auto"
+        settings.autoLanguages = []
+        let transcriber = Transcriber(nemotronIdleDelay: .seconds(3))
+        let engine = NemotronEngine.shared
+        await transcriber.unload()
+        Self.reportFootprint("before")
+
+        let reader = try MeetingAudioFileReader(url: URL(fileURLWithPath: path))
+        var audio: [Float] = []
+        while let block = try reader.next() { audio += block }
+        let buffer = LiveAudioChunkBuffer(capacity: 600)
+        XCTAssertTrue(buffer.yield(audio))
+        buffer.finish()
+        let cold = ContinuousClock.now
+        let result = try await transcriber.streamLocalDictation(buffer, language: .auto) { _ in }
+        let elapsed = cold.duration(to: .now)
+        XCTAssertTrue(try XCTUnwrap(result).localizedCaseInsensitiveContains("zítra"))
+        let warmed = await engine.streamingIsReady(language: .auto)
+        XCTAssertTrue(warmed)
+        print("[nemotron-idle] on_demand_dictation=\(elapsed)")
+        Self.reportFootprint("after_dictation")
+        try await Task.sleep(for: .seconds(5))
+        let released = await engine.streamingIsReady(language: .auto)
+        XCTAssertFalse(released)
+        Self.reportFootprint("after_dictation_idle")
+
+        await transcriber.beginMeeting(engine: "nemotron")
+        let parts = try await transcriber.transcribeMeetingChunk(samples: audio, offset: 0, engine: "nemotron")
+        XCTAssertTrue(parts.map(\.text).joined(separator: " ").localizedCaseInsensitiveContains("zítra"))
+        Self.reportFootprint("after_meeting_decode")
+        try await Task.sleep(for: .seconds(5))
+        let whileMeeting = await engine.isReady(language: .auto)
+        XCTAssertTrue(whileMeeting, "Quiet meetings retain their active model")
+        await transcriber.endMeeting()
+        try await Task.sleep(for: .seconds(5))
+        let afterMeeting = await engine.isReady(language: .auto)
+        XCTAssertFalse(afterMeeting)
+        Self.reportFootprint("after_meeting_idle")
+    }
+
+    private static func reportFootprint(_ phase: String) {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        if status == KERN_SUCCESS {
+            print("[nemotron-idle] phase=\(phase) footprint_bytes=\(info.phys_footprint) rss_bytes=\(info.resident_size)")
+        }
     }
 
     func testCachedNemotronTranscribesBothLanguagesThroughDictationPath() async throws {

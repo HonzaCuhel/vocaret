@@ -126,6 +126,13 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(ModelLifecyclePolicy.preloadTarget(engine: "soniox"), .none)
     }
 
+    func testNemotronAndTheSonioxFallbackDoNotLoadAtIdleStartup() {
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "soniox", keepLoaded: true))
+        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "whisper", keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "whisper", keepLoaded: false))
+    }
+
     func testSwitchingBetweenSonioxAndNemotronKeepsCachedCompatibleModelWarm() {
         XCTAssertTrue(ModelLifecyclePolicy.keepsNemotronWarm(
             engine: "soniox", compatibleLanguage: true, cached: true, keepLoaded: true))

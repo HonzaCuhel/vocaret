@@ -58,8 +58,11 @@ public final class AppModel: ObservableObject {
         accessibilityGranted = Permissions.accessibilityGranted(promptIfNeeded: false)
         llmAvailable = LLMCleaner.serverBinaryPresent()
         Task {
-            let target = ModelLifecyclePolicy.preloadTarget(engine: SettingsStore.shared.asrEngine)
-            speechEngineReady = target != .none && !SettingsStore.shared.keepModelLoaded
+            let settings = SettingsStore.shared
+            let target = ModelLifecyclePolicy.preloadTarget(engine: settings.asrEngine)
+            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.asrEngine,
+                keepLoaded: settings.keepModelLoaded)
+            speechEngineReady = target != .none && !preloads
                 ? true
                 : await Transcriber.shared.isReady
         }
