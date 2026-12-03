@@ -328,7 +328,8 @@ struct SettingsView: View {
                             ProgressView().controlSize(.small)
                         }
                         if let sonioxKeyStatus {
-                            Text(sonioxKeyStatus).font(.caption).foregroundStyle(.orange)
+                            Label(sonioxKeyStatus, systemImage: "exclamationmark.circle")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -386,7 +387,8 @@ struct SettingsView: View {
                                 .disabled(openAIKeyBusy || openAIKeyEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             if openAIKeyBusy { ProgressView().controlSize(.small) }
                             if let openAIKeyStatus {
-                                Text(openAIKeyStatus).font(.caption).foregroundStyle(.orange)
+                                Label(openAIKeyStatus, systemImage: "exclamationmark.circle")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -404,7 +406,9 @@ struct SettingsView: View {
             }
             if settings.cleanMeetings, settings.dictationCleanupModel == "local" {
                 HStack {
-                    Circle().fill(model.llmAvailable ? Color.green : Color.orange).frame(width: 8, height: 8)
+                    Image(systemName: model.llmAvailable ? "checkmark.circle.fill" : "info.circle")
+                        .foregroundStyle(model.llmAvailable ? Color.green : Color.secondary)
+                        .accessibilityHidden(true)
                     Text(model.llmAvailable ? L("llama-server installed") : L("Not installed — run scripts/setup_llm.sh in the project folder"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -429,7 +433,8 @@ struct SettingsView: View {
                 Text(L("Available when running the built Vocaret.app (scripts/build_app.sh).")).font(.caption).foregroundStyle(.secondary)
             } else if LoginItem.needsApproval {
                 HStack {
-                    Text(L("macOS is waiting for your approval in System Settings → General → Login Items.")).font(.caption).foregroundStyle(.orange)
+                    Label(L("macOS is waiting for your approval in System Settings → General → Login Items."),
+                          systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
                     Button(L("Open…")) { LoginItem.openSystemSettings() }.controlSize(.small)
                 }
             }
@@ -456,7 +461,9 @@ struct SettingsView: View {
     @ViewBuilder private var privacyPane: some View {
         Section(L("Permissions")) {
             HStack {
-                Circle().fill(model.accessibilityGranted ? Color.green : Color.orange).frame(width: 8, height: 8)
+                Image(systemName: model.accessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.circle")
+                    .foregroundStyle(model.accessibilityGranted ? Color.green : Color.secondary)
+                    .accessibilityHidden(true)
                 Text(model.accessibilityGranted ? L("Accessibility granted — text is typed at your cursor") : L("Accessibility missing — transcripts go to the clipboard"))
                 Spacer()
                 if !model.accessibilityGranted { Button(L("Fix…")) { _ = Permissions.accessibilityGranted(promptIfNeeded: true); Permissions.openAccessibilitySettings() } }
@@ -505,9 +512,9 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if let sonioxUsageStatus {
-                    Text(sonioxUsageStatus)
+                    Label(sonioxUsageStatus, systemImage: "exclamationmark.circle")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button {

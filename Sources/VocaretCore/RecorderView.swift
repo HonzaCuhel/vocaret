@@ -226,16 +226,26 @@ public struct RecorderPillView: View {
                 if reduceTransparency || contrast == .increased {
                     shape.fill(surface)
                 } else {
-                    shape.fill(.regularMaterial)
-                        .overlay(shape.fill(surface.opacity(colorScheme == .dark ? 0.72 : 0.78)))
+                    RecorderBackdrop()
+                        .clipShape(shape)
+                        .overlay(shape.fill(surface.opacity(0.24)))
+                        .overlay(shape.fill(.linearGradient(
+                            colors: [recordingColor.opacity(0.06), stopColor.opacity(0.09)],
+                            startPoint: .bottomLeading, endPoint: .topTrailing
+                        )))
                 }
             }
             .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.38 : 0.15)))
     }
 
     private var recordingColor: Color {
-        colorScheme == .dark ? Color(red: 1, green: 0.58, blue: 0.50)
-            : Color(red: 0.72, green: 0.24, blue: 0.19)
+        colorScheme == .dark ? Color(red: 0.47, green: 0.91, blue: 0.75)
+            : Color(red: 0.02, green: 0.43, blue: 0.34)
+    }
+
+    private var stopColor: Color {
+        colorScheme == .dark ? Color(red: 0.81, green: 0.73, blue: 1)
+            : Color(red: 0.36, green: 0.24, blue: 0.68)
     }
 
     private var content: some View {
@@ -269,8 +279,9 @@ public struct RecorderPillView: View {
                     Button(action: stop) {
                         Image(systemName: "stop.fill")
                             .frame(width: 30, height: 28)
-                            .foregroundStyle(colorScheme == .dark ? .black : .white)
-                            .background(recordingColor, in: RoundedRectangle(cornerRadius: 7))
+                            .foregroundStyle(colorScheme == .dark
+                                ? Color(red: 0.13, green: 0.08, blue: 0.22) : Color.white)
+                            .background(stopColor, in: RoundedRectangle(cornerRadius: 7))
                     }
                     .buttonStyle(.plain)
                     .help(L("Stop recording"))
@@ -338,4 +349,18 @@ public struct RecorderPillView: View {
         let total = max(0, Int(seconds))
         return String(format: "%d:%02d", total / 60, total % 60)
     }
+}
+
+/// The recorder is a transparent window, so its material samples the
+/// content behind the window as it moves over other apps.
+private struct RecorderBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }

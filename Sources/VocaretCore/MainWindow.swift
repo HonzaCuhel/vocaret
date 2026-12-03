@@ -181,7 +181,9 @@ struct StatusFooter: View {
 
     private func statusRow(ok: Bool, text: String) -> some View {
         HStack(spacing: 6) {
-            Circle().fill(ok ? Color.green : Color.orange).frame(width: 7, height: 7)
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle")
+                .foregroundStyle(ok ? Color.green : Color.secondary)
+                .accessibilityHidden(true)
             Text(text)
         }
     }
