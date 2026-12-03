@@ -168,7 +168,7 @@ public final class SettingsStore: @unchecked Sendable {
     /// that is macOS's own "Select next source in Input menu" shortcut.)
     /// Carbon masks: cmd 0x100, shift 0x200, option 0x800, control 0x1000.
     public var dictationKeyCode: UInt32 {
-        get { uint32Value(Key.dictationKeyCode, default: 2) } // kVK_ANSI_D
+        get { uint32Value(Key.dictationKeyCode, default: ShortcutTarget.dictation.defaultChord.keyCode) }
         set { defaults.set(Int(newValue), forKey: Key.dictationKeyCode) }
     }
 
@@ -181,18 +181,36 @@ public final class SettingsStore: @unchecked Sendable {
     }
 
     public var dictationModifiers: UInt32 {
-        get { uint32Value(Key.dictationModifiers, default: 0x1000 | 0x0800) }
+        get { uint32Value(Key.dictationModifiers, default: ShortcutTarget.dictation.defaultChord.modifiers) }
         set { defaults.set(Int(newValue), forKey: Key.dictationModifiers) }
     }
 
     public var meetingKeyCode: UInt32 {
-        get { uint32Value(Key.meetingKeyCode, default: 46) } // kVK_ANSI_M
+        get { uint32Value(Key.meetingKeyCode, default: ShortcutTarget.meeting.defaultChord.keyCode) }
         set { defaults.set(Int(newValue), forKey: Key.meetingKeyCode) }
     }
 
     public var meetingModifiers: UInt32 {
-        get { uint32Value(Key.meetingModifiers, default: 0x1000 | 0x0800) }
+        get { uint32Value(Key.meetingModifiers, default: ShortcutTarget.meeting.defaultChord.modifiers) }
         set { defaults.set(Int(newValue), forKey: Key.meetingModifiers) }
+    }
+
+    func shortcut(for target: ShortcutTarget) -> ShortcutChord {
+        switch target {
+        case .dictation: return ShortcutChord(keyCode: dictationKeyCode, modifiers: dictationModifiers)
+        case .meeting: return ShortcutChord(keyCode: meetingKeyCode, modifiers: meetingModifiers)
+        }
+    }
+
+    func setShortcut(_ chord: ShortcutChord, for target: ShortcutTarget) {
+        switch target {
+        case .dictation:
+            dictationKeyCode = chord.keyCode
+            dictationModifiers = chord.modifiers
+        case .meeting:
+            meetingKeyCode = chord.keyCode
+            meetingModifiers = chord.modifiers
+        }
     }
 
     // MARK: - LLM

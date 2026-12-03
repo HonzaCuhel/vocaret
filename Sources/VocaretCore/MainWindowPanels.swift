@@ -38,110 +38,132 @@ struct MarkdownText: View {
 
 struct CoachView: View {
     @EnvironmentObject var model: AppModel
+    @State private var showAnalysis = false
+    @State private var showReading = false
 
     var body: some View {
+        let language = L10n.languageCode
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(L("Speaking coach")).font(.system(size: 26, weight: .semibold, design: .rounded))
-                        Text(L("Reads your last two weeks of dictation — on this Mac only — and tells you what to work on."))
+                        Text(L("Speaking coach")).font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text(L("Two weeks of dictation, analyzed on this Mac."))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button {
                         model.runCoach()
                     } label: {
-                        if model.coachRunning { ProgressView().controlSize(.small).padding(.trailing, 4); Text(L("Analyzing…")) }
-                        else { Label(model.coachReport == nil ? L("Analyze my speaking") : L("Analyze again"), systemImage: "sparkles") }
+                        if model.coachRunning {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text(L("Analyzing…"))
+                            }
+                        } else {
+                            Text(L(model.coachReport == nil ? "Analyze my speaking" : "Analyze again"))
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.coachRunning || model.records.isEmpty)
                 }
 
-                if let report = model.coachReport {
-                    metrics(report)
-                    section(L("What I noticed")) {
-                        ForEach(Array(report.observations.enumerated()), id: \.offset) { _, line in
-                            HStack(alignment: .top, spacing: 8) { Text("→").foregroundStyle(.tint); Text(line) }
+                if let report = model.coachReport, report.languageCode == language {
+                    let tip = report.advice ?? report.fallbackTip
+                    if let tip {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(L("Your next tip"), systemImage: "lightbulb")
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(tip).font(.title3).lineSpacing(3).textSelection(.enabled)
                         }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    if let advice = report.advice {
-                        section(L("Your coach says")) {
-                            Text(advice).lineSpacing(3).textSelection(.enabled)
-                        }
-                    } else {
-                        section(L("Your coach says")) {
-                            Text(model.llmAvailable
-                                 ? "The local model was not reachable — the measurements and reading list above still apply. Try again in a moment."
-                                 : "Personal advice needs the local LLM. Run `scripts/setup_llm.sh` once (installs llama.cpp and a 2.4 GB model); everything stays on this Mac.")
-                            .foregroundStyle(.secondary)
-                        }
+                    Divider()
+                    DisclosureGroup(L("Analysis details"), isExpanded: $showAnalysis) {
+                        analysis(report)
                     }
-                    section(L("Worth reading")) {
-                        Text(report.books.contains { $0.pickedBecause != nil }
-                             ? "Picked for you from a curated list, based on the measurements above."
-                             : "General picks — nothing in the measurements stood out yet. Dictate more and the list adapts.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        ForEach(report.books) { book in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    if let url = URL(string: book.url) {
-                                        Link(destination: url) { Text(book.title).fontWeight(.semibold) }
-                                        Image(systemName: "arrow.up.right.square").font(.caption).foregroundStyle(.tint)
-                                    } else {
-                                        Text(book.title).fontWeight(.semibold)
-                                    }
-                                    Text("— \(book.author)").foregroundStyle(.secondary)
-                                }
-                                if let because = book.pickedBecause {
-                                    Label(because, systemImage: "target").font(.caption).foregroundStyle(.tint)
-                                }
-                                Text(book.why).font(.callout)
-                                if let cz = book.czechEdition {
-                                    if let czURL = book.czechURL.flatMap(URL.init(string:)) {
-                                        Link(destination: czURL) { Text("česky: \(cz)").font(.caption) }
-                                    } else {
-                                        Text("česky: \(cz)").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 5)
-                        }
+                    DisclosureGroup(L("Worth reading"), isExpanded: $showReading) {
+                        reading(report)
                     }
-                    Text("Based on \(report.sampleSize) dictations · \(report.wordsAnalyzed) words · \(report.generatedAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption).foregroundStyle(.tertiary)
+                } else if model.coachReport != nil {
+                    ProgressView(L("Updating tip…")).controlSize(.small)
                 } else if model.records.isEmpty {
-                    ContentUnavailableView(L("Nothing to coach yet"), systemImage: "graduationcap", description: Text(L("Dictate for a day or two, then come back.")))
+                    ContentUnavailableView(L("Nothing to coach yet"), systemImage: "graduationcap",
+                        description: Text(L("Dictate for a day or two, then come back.")))
                         .frame(maxWidth: .infinity, minHeight: 240)
-                } else {
-                    Text(L("Press *Analyze my speaking*. Measurements are computed locally; the personal note comes from the local LLM if it is set up."))
-                        .foregroundStyle(.secondary)
                 }
             }
             .padding(24)
         }
         .navigationTitle(L("Coach"))
+        .task(id: language) { await model.refreshCoachLanguage() }
+    }
+
+    private func analysis(_ report: CoachReport) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            metrics(report)
+            ForEach(Array(report.observations.enumerated()), id: \.offset) { _, observation in
+                Label(observation, systemImage: "circle.fill").font(.callout)
+            }
+            if report.advice == nil {
+                Text(L(model.llmAvailable
+                       ? "The local model did not return a personalized tip."
+                       : "For personalized tips, install the optional local model with scripts/setup_llm.sh."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            let date = report.generatedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened)
+                .locale(Locale(identifier: L10n.languageCode)))
+            Text("\(L("Dictations")) \(report.sampleSize) · \(L("Words")) \(report.wordsAnalyzed) · \(date)")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.top, 12)
+    }
+
+    private func reading(_ report: CoachReport) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(report.books) { book in
+                VStack(alignment: .leading, spacing: 4) {
+                    if let url = URL(string: book.url) {
+                        Link(destination: url) { Text(book.title).fontWeight(.semibold) }
+                    } else {
+                        Text(book.title).fontWeight(.semibold)
+                    }
+                    Text(book.author).foregroundStyle(.secondary)
+                    Text(book.why)
+                    if let because = book.pickedBecause {
+                        Text(because).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let czechEdition = book.czechEdition {
+                        if let url = book.czechURL.flatMap(URL.init(string:)) {
+                            Link(L("Czech edition") + " · " + czechEdition, destination: url).font(.caption)
+                        } else {
+                            Text(L("Czech edition") + " · " + czechEdition).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func metrics(_ report: CoachReport) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
-            StatCard(title: L("Filler words"), value: String(format: "%.1f%%", report.fillerRate),
-                     detail: report.topFillers.prefix(3).joined(separator: ", ").isEmpty ? "of all words" : report.topFillers.prefix(3).joined(separator: ", "), symbol: "ellipsis.bubble")
-            StatCard(title: L("Sentence length"), value: String(format: "%.0f", report.averageSentenceLength), detail: "words on average", symbol: "text.alignleft")
-            StatCard(title: L("Vocabulary"), value: String(format: "%.0f%%", report.vocabularyRichness * 100), detail: L("distinct words per 100"), symbol: "character.book.closed")
-            StatCard(title: L("Pace"), value: report.averageWPM > 0 ? "\(Int(report.averageWPM))" : "—", detail: "words per minute", symbol: "gauge.with.dots.needle.50percent")
+        let locale = Locale(identifier: L10n.languageCode)
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+            StatCard(title: L("Filler words"), value: String(format: "%.1f%%", locale: locale, report.fillerRate),
+                     detail: report.topFillers.isEmpty ? L("of all words") : report.topFillers.prefix(3).joined(separator: ", "),
+                     symbol: "ellipsis.bubble")
+            StatCard(title: L("Sentence length"), value: String(format: "%.0f", locale: locale, report.averageSentenceLength),
+                     detail: L("words on average"), symbol: "text.alignleft")
+            StatCard(title: L("Vocabulary"), value: String(format: "%.0f%%", locale: locale, report.vocabularyRichness * 100),
+                     detail: L("distinct words per 100"), symbol: "character.book.closed")
+            StatCard(title: L("Pace"), value: report.averageWPM > 0 ? "\(Int(report.averageWPM))" : "—",
+                     detail: L("words per minute"), symbol: "gauge.with.dots.needle.50percent")
         }
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
-            content()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -150,8 +172,6 @@ struct CoachView: View {
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @State private var settings = SettingsSnapshot()
-    @State private var recordingHotkey: HotkeyTarget?
-    @State private var hotkeyProblem: String?
     @State private var vocabularyText = ""
     @State private var sonioxKeyEntry = ""
     @State private var sonioxKeySaved = false
@@ -167,8 +187,6 @@ struct SettingsView: View {
 
     @AppStorage("lastSettingsPane") private var pane = Pane.dictation
     @State private var showSonioxUsage = false
-
-    enum HotkeyTarget { case dictation, meeting }
 
     private enum Pane: String, CaseIterable {
         case dictation, meetings, general, vocabulary, privacy
@@ -230,38 +248,13 @@ struct SettingsView: View {
                 sonioxUsageStatus = nil
             }
         }
-        .onChange(of: pane) { recordingHotkey = nil; hotkeyProblem = nil }
-        .onDisappear { recordingHotkey = nil }
-        .background(HotkeyRecorder(target: $recordingHotkey) { keyCode, modifiers in
-            let label = HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers)
-            switch recordingHotkey {
-            case .dictation:
-                if keyCode == settings.meetingKeyCode, modifiers == settings.meetingModifiers {
-                    hotkeyProblem = "“\(label)” " + L("is already the meeting shortcut — choose a different one.")
-                } else {
-                    settings.dictationKeyCode = keyCode; settings.dictationModifiers = modifiers; hotkeyProblem = nil
-                }
-            case .meeting:
-                if keyCode == settings.dictationKeyCode, modifiers == settings.dictationModifiers {
-                    hotkeyProblem = "“\(label)” " + L("is already the dictation shortcut — choose a different one.")
-                } else {
-                    settings.meetingKeyCode = keyCode; settings.meetingModifiers = modifiers; hotkeyProblem = nil
-                }
-            case nil: break
-            }
-            recordingHotkey = nil
-        })
     }
 
     @ViewBuilder private var dictationPane: some View {
         Section(L("Shortcuts")) {
-            hotkeyRow(L("Dictation"), label: settings.dictationLabel, target: .dictation)
-            if let hotkeyProblem {
-                Text(hotkeyProblem).font(.caption).foregroundStyle(.orange)
-            }
+            ShortcutSettingsRow(target: .dictation)
             Toggle(L("Hold to talk"), isOn: $settings.pushToTalk)
                 .help(L("Hold to talk (release inserts); a quick tap toggles"))
-            Text(L("Changes to shortcuts apply after you restart Vocaret.")).font(.caption).foregroundStyle(.secondary)
         }
         Section(L("Transcription")) {
             Picker(L("Speech engine"), selection: $settings.asrEngine) {
@@ -356,11 +349,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var meetingsPane: some View {
         Section(L("Shortcuts")) {
-            hotkeyRow(L("Meeting"), label: settings.meetingLabel, target: .meeting)
-            if let hotkeyProblem {
-                Text(hotkeyProblem).font(.caption).foregroundStyle(.orange)
-            }
-            Text(L("Changes to shortcuts apply after you restart Vocaret.")).font(.caption).foregroundStyle(.secondary)
+            ShortcutSettingsRow(target: .meeting)
         }
         Section(L("Recording")) {
             Toggle(L("Show floating panel"), isOn: $settings.showHUD)
@@ -698,21 +687,6 @@ struct SettingsView: View {
             sonioxUsageStatus = error.localizedDescription
         }
     }
-
-    private func hotkeyRow(_ title: String, label: String, target: HotkeyTarget) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(recordingHotkey == target ? L("Press a shortcut…") : label)
-                .font(.system(.body, design: .monospaced))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-            Button(recordingHotkey == target ? L("Cancel") : L("Change")) {
-                recordingHotkey = recordingHotkey == target ? nil : target
-                hotkeyProblem = nil
-            }
-        }
-    }
 }
 
 public extension Notification.Name {
@@ -737,13 +711,6 @@ struct SettingsSnapshot: Equatable {
     var keepDictationHistory = SettingsStore.shared.keepDictationHistory
     var keepModelLoaded = SettingsStore.shared.keepModelLoaded
     var startAtLogin = LoginItem.isEnabled
-    var dictationKeyCode = SettingsStore.shared.dictationKeyCode
-    var dictationModifiers = SettingsStore.shared.dictationModifiers
-    var meetingKeyCode = SettingsStore.shared.meetingKeyCode
-    var meetingModifiers = SettingsStore.shared.meetingModifiers
-
-    var dictationLabel: String { HotkeyManager.describe(keyCode: dictationKeyCode, modifiers: dictationModifiers) }
-    var meetingLabel: String { HotkeyManager.describe(keyCode: meetingKeyCode, modifiers: meetingModifiers) }
 
     /// Write only what the user changed in the form. Writing the whole snapshot
     /// would revert anything toggled elsewhere (menu bar, `defaults`) while the
@@ -777,59 +744,10 @@ struct SettingsSnapshot: Equatable {
             s.keepModelLoaded = keepModelLoaded
             Task { await Transcriber.shared.applyModelResidencyPreference() }
         }
-        if dictationKeyCode != old.dictationKeyCode || dictationModifiers != old.dictationModifiers {
-            s.dictationKeyCode = dictationKeyCode; s.dictationModifiers = dictationModifiers
-        }
-        if meetingKeyCode != old.meetingKeyCode || meetingModifiers != old.meetingModifiers {
-            s.meetingKeyCode = meetingKeyCode; s.meetingModifiers = meetingModifiers
-        }
         if startAtLogin != old.startAtLogin { LoginItem.setEnabled(startAtLogin) }
         if uiLanguage != old.uiLanguage {
             s.uiLanguage = uiLanguage
             NotificationCenter.default.post(name: .vocaretUILanguageChanged, object: nil)
         }
-    }
-}
-
-/// Invisible view that, while a target is set, captures the next key chord
-/// (with ⌘, ⌃ or ⌥) and reports Carbon keyCode + modifier mask. Esc cancels.
-struct HotkeyRecorder: NSViewRepresentable {
-    @Binding var target: SettingsView.HotkeyTarget?
-    let onCapture: (UInt32, UInt32) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ nsView: NSView, context: Context) {
-        if target != nil, context.coordinator.monitor == nil {
-            let cancel = { DispatchQueue.main.async { target = nil } }
-            context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                if event.keyCode == 53 { cancel(); return nil } // Esc
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                var carbon: UInt32 = 0
-                if flags.contains(.command) { carbon |= 0x100 }
-                if flags.contains(.shift) { carbon |= 0x200 }
-                if flags.contains(.option) { carbon |= 0x800 }
-                if flags.contains(.control) { carbon |= 0x1000 }
-                // Shift alone would make e.g. ⇧A a global hotkey that swallows
-                // ordinary typing system-wide — require a real modifier.
-                guard carbon & (0x100 | 0x800 | 0x1000) != 0 else { return event }
-                DispatchQueue.main.async { onCapture(UInt32(event.keyCode), carbon) }
-                return nil
-            }
-        } else if target == nil {
-            context.coordinator.removeMonitor()
-        }
-    }
-    // Without this, leaving Settings mid-recording leaks a monitor that
-    // swallows every ⌘/⌥/⌃ keystroke in the window until relaunch.
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) { coordinator.removeMonitor() }
-
-    final class Coordinator {
-        var monitor: Any?
-        func removeMonitor() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-        }
-        deinit { removeMonitor() }
     }
 }

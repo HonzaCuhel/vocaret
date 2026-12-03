@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// A speaking coach that reads your own dictations. Two layers:
 /// 1. deterministic measurements (SpeechAnalysis) and a curated reading list
@@ -14,7 +15,11 @@ public struct CoachReport: Codable, Equatable, Sendable {
     public var averageSentenceLength: Double
     public var vocabularyRichness: Double
     public var averageWPM: Double
-    /// Short, concrete observations, in the user's dominant language.
+    /// App interface language used for the report. Older reports omit it.
+    public var languageCode: String?
+    /// An actionable tip computed from the measurements, available without an LLM.
+    public var fallbackTip: String?
+    /// Short, concrete observations, in the app interface language.
     public var observations: [String]
     /// LLM-written paragraph(s); nil when llama-server was unavailable.
     public var advice: String?
@@ -47,6 +52,7 @@ public enum SpeechCoach {
         let czechURL: String?
         let focus: [Focus]
         let why: String
+        let whyCzech: String
     }
 
     /// Real, in-print books. Czech editions listed where they exist.
@@ -54,55 +60,66 @@ public enum SpeechCoach {
         .init(title: "How to Speak (MIT lecture)", author: "Patrick Winston",
               url: "https://ocw.mit.edu/courses/res-tll-005-how-to-speak-january-iap-2018/",
               czech: nil, czechURL: nil, focus: [.structure, .delivery],
-              why: "One free hour that fixes how you open, structure and close a talk. Watch it before reading anything."),
+              why: "One free hour that fixes how you open, structure and close a talk. Watch it before reading anything.",
+              whyCzech: "Hodinová přednáška zdarma o tom, jak mluvit před lidmi a jak projev začít, uspořádat a uzavřít."),
         .init(title: "The Pyramid Principle", author: "Barbara Minto",
               url: "https://www.barbaraminto.com/",
               czech: nil, czechURL: nil, focus: [.structure, .concision],
-              why: "Say the conclusion first, then support it. The single best cure for rambling."),
+              why: "Say the conclusion first, then support it. The single best cure for rambling.",
+              whyCzech: "Začni závěrem a potom ho podlož důvody. Pomáhá držet se hlavní myšlenky."),
         .init(title: "On Writing Well", author: "William Zinsser",
               url: "https://openlibrary.org/works/OL2718017W",
               czech: nil, czechURL: nil, focus: [.clarity, .concision],
-              why: "About writing, but every chapter is about cutting clutter — which is exactly what filler words are."),
+              why: "About writing, but every chapter is about cutting clutter — which is exactly what filler words are.",
+              whyCzech: "Kniha o psaní ukazuje, jak škrtat nadbytečná slova. Stejný návyk pomáhá i v řeči."),
         .init(title: "The Sense of Style", author: "Steven Pinker",
               url: "https://stevenpinker.com/publications/sense-style-thinking-persons-guide-writing-21st-century",
               czech: nil, czechURL: nil, focus: [.clarity],
-              why: "Why smart people are unclear (the curse of knowledge) and how to explain things the listener can follow."),
+              why: "Why smart people are unclear (the curse of knowledge) and how to explain things the listener can follow.",
+              whyCzech: "Proč je těžké srozumitelně vysvětlit něco, co dobře znáš, a jak posluchači pomoct držet krok."),
         .init(title: "TED Talks: The Official TED Guide to Public Speaking", author: "Chris Anderson",
               url: "https://www.ted.com/read/ted-talks-the-official-ted-guide-to-public-speaking",
               czech: "TED Talks: Průvodce veřejným vystupováním (Jan Melvil)",
               czechURL: "https://www.databazeknih.cz/search?q=TED+Talks+Anderson",
               focus: [.delivery, .storytelling],
-              why: "How to build one idea worth sharing and deliver it without notes."),
+              why: "How to build one idea worth sharing and deliver it without notes.",
+              whyCzech: "Jak postavit projev na jedné myšlence a přednést ji zpaměti."),
         .init(title: "Talk Like TED", author: "Carmine Gallo",
               url: "https://www.goodreads.com/search?q=talk+like+ted+carmine+gallo",
               czech: "Mluvte jako na TEDu (Grada)",
               czechURL: "https://www.grada.cz/vyhledavani/?q=Mluvte+jako+na+TEDu",
               focus: [.storytelling, .delivery],
-              why: "Nine habits of the most-watched talks, with drills you can do in a week."),
+              why: "Nine habits of the most-watched talks, with drills you can do in a week.",
+              whyCzech: "Devět návyků z oblíbených přednášek a cvičení na jeden týden."),
         .init(title: "Moderní rétorika", author: "Alena Špačková",
               url: "https://www.grada.cz/moderni-retorika-11453/",
               czech: "Moderní rétorika (Grada)", czechURL: "https://www.grada.cz/moderni-retorika-11453/",
               focus: [.delivery, .fillers],
-              why: "Czech-language rhetoric handbook: breath, tempo, pauses instead of \"ehm\", and Czech-specific pitfalls."),
+              why: "Czech-language rhetoric handbook: breath, tempo, pauses instead of \"ehm\", and Czech-specific pitfalls.",
+              whyCzech: "Česká příručka rétoriky o práci s dechem a tempem, pauzách místo výplňových slov a častých chybách."),
         .init(title: "Rétorika a řečová kultura", author: "Jiří Kraus",
               url: "https://karolinum.cz/knihy/kraus-retorika-a-recova-kultura-14953",
               czech: "Rétorika a řečová kultura (Karolinum)", czechURL: "https://karolinum.cz/knihy/kraus-retorika-a-recova-kultura-14953",
               focus: [.clarity, .structure],
-              why: "The academic Czech text on speaking well — dense, but the chapters on argument structure repay the effort."),
+              why: "The academic Czech text on speaking well — dense, but the chapters on argument structure repay the effort.",
+              whyCzech: "Český odborný text o mluveném projevu s kapitolami o tom, jak vystavět argument."),
         .init(title: "How to Be Heard", author: "Julian Treasure",
               url: "https://www.goodreads.com/search?q=how+to+be+heard+julian+treasure",
               czech: nil, czechURL: nil, focus: [.delivery, .fillers],
-              why: "Voice, pace, pauses and the habits that make people stop listening. Practical exercises."),
+              why: "Voice, pace, pauses and the habits that make people stop listening. Practical exercises.",
+              whyCzech: "Praktická cvičení pro hlas, tempo a pauzy. Ukazuje i návyky, které posluchače ruší."),
         .init(title: "Nonviolent Communication", author: "Marshall Rosenberg",
               url: "https://www.goodreads.com/search?q=nonviolent+communication",
               czech: "Nenásilná komunikace (Portál)", czechURL: "https://www.databazeknih.cz/search?q=Nen%C3%A1siln%C3%A1+komunikace",
               focus: [.clarity],
-              why: "Saying exactly what you observe, feel and need — a template for unambiguous sentences."),
+              why: "Saying exactly what you observe, feel and need — a template for unambiguous sentences.",
+              whyCzech: "Vzor pro jednoznačné věty. Naučí tě pojmenovat, co pozoruješ, cítíš a potřebuješ."),
         .init(title: "Made to Stick", author: "Chip & Dan Heath",
               url: "https://heathbrothers.com/books/made-to-stick/",
               czech: "Nápad za milion (Jan Melvil)", czechURL: "https://www.databazeknih.cz/search?q=N%C3%A1pad+za+milion",
               focus: [.storytelling, .concision],
-              why: "Why some explanations survive and most evaporate; how to make yours concrete and memorable."),
+              why: "Why some explanations survive and most evaporate; how to make yours concrete and memorable.",
+              whyCzech: "Jak vysvětlit myšlenku konkrétně, aby si ji posluchači zapamatovali."),
     ]
 
     /// Analyze the most recent `days` of dictation and produce a report.
@@ -111,6 +128,7 @@ public enum SpeechCoach {
         records: [DictationRecord],
         days: Int = 14,
         now: Date = Date(),
+        languageCode: String = L10n.languageCode,
         generate: ((_ system: String, _ user: String) async -> String?)? = nil
     ) async -> CoachReport {
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
@@ -123,7 +141,15 @@ public enum SpeechCoach {
         /// Human reason per focus, shown as "picked because …" under each book.
         var reasons: [Focus: String] = [:]
         var observations: [String] = []
-        let czech = looksCzech(texts)
+        var fallbackTip: String?
+        let czech = languageCode == "cs"
+        let reportLanguage = czech ? "cs" : "en"
+        let locale = Locale(identifier: reportLanguage)
+        func fmt(_ value: Double) -> String { String(format: "%.1f", locale: locale, value) }
+        func note(_ observation: String, exercise: String? = nil) {
+            observations.append(observation)
+            fallbackTip = fallbackTip ?? exercise
+        }
         func want(_ f: Focus, _ reason: String) { if !focus.contains(f) { focus.append(f) }; reasons[f] = reasons[f] ?? reason }
 
         if analysis.fillerRate >= 2 {
@@ -131,13 +157,14 @@ public enum SpeechCoach {
         }
         if analysis.fillerRate >= 4 {
             let list = analysis.topFillers.prefix(3).map { "„\($0.word)“ ×\($0.count)" }.joined(separator: ", ")
-            observations.append(czech
-                ? "Vata tvoří \(fmt(analysis.fillerRate)) % slov — nejčastěji \(list). Zkus místo výplně udělat pauzu; ticho zní jistěji než „ehm“."
-                : "Fillers make up \(fmt(analysis.fillerRate))% of your words — mostly \(list). Try a pause instead; silence sounds more confident than \"um\".")
+            note(czech
+                ? "Vata tvoří \(fmt(analysis.fillerRate)) % slov. Nejčastěji se opakuje \(list)."
+                : "Fillers make up \(fmt(analysis.fillerRate))% of your words. The most frequent are \(list).",
+                exercise: czech
+                    ? "Při příštím diktování zkus na vteřinu ztichnout pokaždé, když chceš říct výplňové slovo."
+                    : "In your next dictation, pause for a second whenever you are about to use a filler word.")
         } else if analysis.totalWords > 100 {
-            observations.append(czech
-                ? "Vaty máš málo (\(fmt(analysis.fillerRate)) %) — to je nadprůměrně čistý projev."
-                : "Very few fillers (\(fmt(analysis.fillerRate))%) — that is a cleaner delivery than most.")
+            note(czech ? "Vata tvoří \(fmt(analysis.fillerRate)) % slov." : "Fillers make up \(fmt(analysis.fillerRate))% of your words.")
         }
 
         if analysis.averageSentenceLength >= 16 {
@@ -145,56 +172,70 @@ public enum SpeechCoach {
         }
         if analysis.averageSentenceLength >= 22 {
             want(.structure, czech ? "dlouhá souvětí (max \(analysis.longestSentenceWords) slov)" : "long chains (up to \(analysis.longestSentenceWords) words)")
-            observations.append(czech
-                ? "Průměrná věta má \(fmt(analysis.averageSentenceLength)) slov, nejdelší \(analysis.longestSentenceWords). Dlouhá souvětí posluchač ztrácí — řekni závěr první, pak důvody."
-                : "Your average sentence runs \(fmt(analysis.averageSentenceLength)) words, the longest \(analysis.longestSentenceWords). Long chains lose listeners — lead with the conclusion, then the reasons.")
+            note(czech
+                ? "Průměrná věta má \(fmt(analysis.averageSentenceLength)) slov a nejdelší \(analysis.longestSentenceWords)."
+                : "Your average sentence has \(fmt(analysis.averageSentenceLength)) words. The longest has \(analysis.longestSentenceWords).",
+                exercise: czech
+                    ? "Příště řekni závěr v jedné krátké větě. Po pauze přidej jeden důvod v další větě."
+                    : "Next time, give your conclusion in one short sentence. Pause, then give one reason in the next sentence.")
         } else if analysis.averageSentenceLength > 0, analysis.averageSentenceLength < 7 {
             want(.structure, czech ? "velmi krátké věty (∅ \(fmt(analysis.averageSentenceLength)))" : "very short sentences (avg \(fmt(analysis.averageSentenceLength)))")
-            observations.append(czech
-                ? "Věty jsou velmi krátké (∅ \(fmt(analysis.averageSentenceLength)) slov). Zkus je občas spojit důvodem — „protože“, „takže“ — ať myšlenka drží pohromadě."
-                : "Sentences are very short (avg \(fmt(analysis.averageSentenceLength)) words). Try linking them with a reason — \"because\", \"so\" — so the thought holds together.")
+            note(czech
+                ? "Věty jsou velmi krátké. Mají v průměru \(fmt(analysis.averageSentenceLength)) slov."
+                : "Sentences are very short. They average \(fmt(analysis.averageSentenceLength)) words.",
+                exercise: czech
+                    ? "Až nadiktuješ krátké tvrzení, připoj k němu větu začínající slovem „protože“ a vysvětli důvod."
+                    : "After dictating a short statement, add a sentence starting with ‘because’ to explain your reason.")
         }
 
         if analysis.vocabularyRichness > 0, analysis.vocabularyRichness < 0.62, analysis.totalWords > 200 {
             want(.clarity, czech ? "pestrost slovníku \(fmt(analysis.vocabularyRichness * 100)) %" : "vocabulary richness \(fmt(analysis.vocabularyRichness * 100))%")
         }
         if analysis.vocabularyRichness > 0, analysis.vocabularyRichness < 0.55, analysis.totalWords > 200 {
-            observations.append(czech
-                ? "Slovník se hodně opakuje (pestrost \(fmt(analysis.vocabularyRichness * 100)) %). Zkus jednou denně nahradit obvyklé slovo přesnějším."
-                : "Your vocabulary repeats a lot (richness \(fmt(analysis.vocabularyRichness * 100))%). Once a day, swap a usual word for a more precise one.")
+            note(czech
+                ? "Pestrost slovníku je \(fmt(analysis.vocabularyRichness * 100)) %. Některá slova se často opakují."
+                : "Vocabulary richness is \(fmt(analysis.vocabularyRichness * 100))%. Some words recur often.",
+                exercise: czech
+                    ? "Po příštím diktování najdi opakující se obecné slovo a jednou ho nahraď přesnějším."
+                    : "After your next dictation, find a broad word you repeated and replace one occurrence with a more precise word.")
         }
 
         if stats.averageWPM > 0 {
-            if stats.averageWPM > 175 {
-                want(.delivery, czech ? "tempo \(Int(stats.averageWPM)) slov/min" : "\(Int(stats.averageWPM)) wpm pace")
-                observations.append(czech
-                    ? "Mluvíš rychle (\(Int(stats.averageWPM)) slov/min). Pro srozumitelnost je ideál 130–160; zpomal na začátku vět."
-                    : "You speak fast (\(Int(stats.averageWPM)) wpm). 130–160 is the sweet spot for clarity; slow down at the start of sentences.")
-            } else if stats.averageWPM < 100 {
-                want(.delivery, czech ? "pomalé tempo \(Int(stats.averageWPM)) slov/min" : "slow pace, \(Int(stats.averageWPM)) wpm")
-                observations.append(czech
-                    ? "Tempo je pomalé (\(Int(stats.averageWPM)) slov/min) — často to znamená hledání slov. Připrav si první větu, než zmáčkneš klávesu."
-                    : "Your pace is slow (\(Int(stats.averageWPM)) wpm) — usually a sign of searching for words. Have the first sentence ready before you press the key.")
-            } else {
-                observations.append(czech
-                    ? "Tempo \(Int(stats.averageWPM)) slov/min je akorát — dobře se poslouchá."
-                    : "\(Int(stats.averageWPM)) wpm is a comfortable pace — easy to follow.")
+            let pace = Int(stats.averageWPM)
+            if pace > 175 || pace < 100 {
+                want(.delivery, czech ? "tempo \(pace) slov/min" : "\(pace) wpm pace")
+            }
+            let measurement = czech ? "Průměrné tempo je \(pace) slov za minutu." : "Your average pace is \(pace) words per minute."
+            switch pace {
+            case 176...:
+                note(measurement, exercise: czech
+                    ? "Před každou novou myšlenkou udělej krátkou pauzu a začni pomaleji."
+                    : "Pause briefly before each new idea and speak the first few words more slowly.")
+            case ..<100:
+                note(measurement, exercise: czech
+                    ? "Zkus si před stisknutím zkratky připravit první větu a říct ji vcelku."
+                    : "Prepare your first sentence before pressing the shortcut, then say it in one go.")
+            default:
+                note(measurement)
             }
         }
 
         if observations.isEmpty {
-            observations.append(czech
-                ? "Zatím málo dat — nadiktuj pár delších myšlenek a vrať se sem."
-                : "Not enough data yet — dictate a few longer thoughts and come back.")
+            note(czech ? "Zatím je k dispozici málo dat." : "There is little data to analyze yet.")
+        }
+        if fallbackTip == nil {
+            fallbackTip = czech
+                ? "Příště začni hlavní myšlenkou a v další větě přidej jeden konkrétní důvod."
+                : "In your next dictation, say your main point first and give one concrete reason in the next sentence."
         }
         let generalPicks = focus.isEmpty
         if generalPicks { focus = [.structure, .storytelling, .clarity] }
 
         // Candidate books: those matching the strongest weaknesses first, in
-        // the speaker's language first, then broaden.
+        // the app language first, then broaden.
         // Round-robin over the focuses so three picks cover three weaknesses
         // instead of the first weakness taking every slot; within a focus the
-        // speaker's own language comes first.
+        // app language comes first.
         var perFocus: [[CuratedBook]] = focus.map { f in
             let matching = library.filter { $0.focus.contains(f) }
             return czech ? matching.sorted { ($0.czech != nil) && ($1.czech == nil) }
@@ -220,16 +261,18 @@ public enum SpeechCoach {
             for f in focus where book.focus.contains(f) { if let r = reasons[f] { return r } }
             return nil
         }
-        var picked: [CoachReport.Book] = candidates.prefix(3).map {
-            .init(title: $0.title, author: $0.author, why: $0.why, pickedBecause: reasonFor($0),
-                  url: $0.url, czechEdition: $0.czech, czechURL: $0.czechURL)
+        func bookPick(_ book: CuratedBook, reason: String? = nil) -> CoachReport.Book {
+            .init(title: book.title, author: book.author, why: czech ? book.whyCzech : book.why,
+                  pickedBecause: localizedOutput(reason, languageCode: reportLanguage) ?? reasonFor(book),
+                  url: book.url, czechEdition: book.czech, czechURL: book.czechURL)
         }
         var report = CoachReport(
             generatedAt: now, sampleSize: recent.count, periodDays: days, wordsAnalyzed: analysis.totalWords,
             fillerRate: analysis.fillerRate, topFillers: analysis.topFillers.map(\.word),
             averageSentenceLength: analysis.averageSentenceLength, vocabularyRichness: analysis.vocabularyRichness,
-            averageWPM: stats.averageWPM, observations: observations, advice: nil,
-            books: picked
+            averageWPM: stats.averageWPM, languageCode: reportLanguage, fallbackTip: fallbackTip,
+            observations: observations, advice: nil,
+            books: candidates.prefix(3).map { bookPick($0) }
         )
 
         if let generate, analysis.totalWords >= 60 {
@@ -245,7 +288,8 @@ public enum SpeechCoach {
             Recent dictations, verbatim:
             — \(samples)
             """
-            report.advice = await generate(LLMPrompts.coachSystem(czech: czech), user)
+            let advice = await generate(LLMPrompts.coachSystem(czech: czech), user)
+            report.advice = localizedOutput(advice, languageCode: reportLanguage)
 
             // Let the model choose 3 of the top 6 candidates based on what the
             // person actually talks about — but only titles from the list.
@@ -255,13 +299,7 @@ public enum SpeechCoach {
                                            "\(user)\n\nBOOK LIST:\n\(menu)") {
                 let chosen = parseBookChoice(choice, from: shortlist)
                 if chosen.count >= 2 {
-                    picked = chosen.map { entry in
-                        let book = entry.book
-                        return .init(title: book.title, author: book.author, why: book.why,
-                                     pickedBecause: entry.reason ?? reasonFor(book),
-                                     url: book.url, czechEdition: book.czech, czechURL: book.czechURL)
-                    }
-                    report.books = picked
+                    report.books = chosen.map { bookPick($0.book, reason: $0.reason) }
                 }
             }
         }
@@ -285,12 +323,10 @@ public enum SpeechCoach {
         return out
     }
 
-    static func looksCzech(_ texts: [String]) -> Bool {
-        let joined = texts.joined(separator: " ").lowercased()
-        let czechMarkers: Set<Character> = ["ě", "š", "č", "ř", "ž", "ý", "á", "í", "é", "ú", "ů"]
-        let count = joined.filter { czechMarkers.contains($0) }.count
-        return count > joined.count / 60
+    private static func localizedOutput(_ output: String?, languageCode: String) -> String? {
+        guard let text = output?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.dominantLanguage?.rawValue == languageCode ? text : nil
     }
-
-    private static func fmt(_ value: Double) -> String { String(format: "%.1f", value) }
 }

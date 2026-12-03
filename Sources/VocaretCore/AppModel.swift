@@ -36,6 +36,7 @@ public final class AppModel: ObservableObject {
     private var meetingsRefreshTask: Task<Void, Never>?
 
     private var listenerToken: UUID?
+    private var savedCoachReport: CoachReport?
     private var coachURL: URL { SettingsStore.shared.appSupportDir.appendingPathComponent("coach-report.json") }
 
     private init() {
@@ -130,24 +131,42 @@ public final class AppModel: ObservableObject {
         guard !coachRunning else { return }
         coachRunning = true
         let records = self.records
+        let languageCode = L10n.languageCode
         Task {
-            let report = await SpeechCoach.report(records: records, days: days) { system, user in
+            let report = await SpeechCoach.report(records: records, days: days, languageCode: languageCode) { system, user in
                 await LLMCleaner.shared.generate(system: system, user: user)
             }
             self.coachReport = report
             self.coachRunning = false
             self.saveCoachReport(report)
+            await self.refreshCoachLanguage()
         }
+    }
+
+    func refreshCoachLanguage() async {
+        let languageCode = L10n.languageCode
+        guard let previous = coachReport, previous.languageCode != languageCode else { return }
+        if savedCoachReport?.languageCode == languageCode {
+            coachReport = savedCoachReport
+            return
+        }
+        // A language switch updates the local metrics and tip without rerunning
+        // the optional model. The original generated report stays on disk.
+        let localized = await SpeechCoach.report(records: records, days: previous.periodDays, languageCode: languageCode)
+        guard !Task.isCancelled, coachReport == previous, L10n.languageCode == languageCode else { return }
+        coachReport = localized
     }
 
     private func loadCoachReport() {
         guard let data = try? Data(contentsOf: coachURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        coachReport = try? decoder.decode(CoachReport.self, from: data)
+        savedCoachReport = try? decoder.decode(CoachReport.self, from: data)
+        coachReport = savedCoachReport
     }
 
     private func saveCoachReport(_ report: CoachReport) {
+        savedCoachReport = report
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .prettyPrinted

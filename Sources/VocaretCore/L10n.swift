@@ -5,12 +5,15 @@ import Foundation
 public enum L10n {
     /// Resolved UI language: "cs" or "en".
     public static var languageCode: String {
-        switch SettingsStore.shared.uiLanguage {
-        case "cs": return "cs"
-        case "en": return "en"
+        resolvedLanguageCode(setting: SettingsStore.shared.uiLanguage, preferredLanguage: Locale.preferredLanguages.first)
+    }
+
+    static func resolvedLanguageCode(setting: String, preferredLanguage: String?) -> String {
+        switch setting {
+        case "cs", "en": return setting
         default:
-            let preferred = Locale.preferredLanguages.first ?? "en"
-            return preferred.hasPrefix("cs") ? "cs" : "en"
+            let language = preferredLanguage.flatMap { Locale(identifier: $0).language.languageCode?.identifier }
+            return language == "cs" ? "cs" : "en"
         }
     }
 
@@ -167,6 +170,15 @@ public enum L10n {
         "No meeting selected": "Není vybraná schůzka", "Refresh": "Obnovit", "Open folder": "Otevřít složku",
         // Coach
         "Speaking coach": "Řečový kouč",
+        "Two weeks of dictation, analyzed on this Mac.": "Dva týdny diktování. Analýza probíhá na tomto Macu.",
+        "Your next tip": "Tip pro příští diktování",
+        "Analysis details": "Podrobnosti analýzy",
+        "Updating tip…": "Aktualizuji tip…",
+        "The local model did not return a personalized tip.": "Místní model nevrátil osobní tip.",
+        "For personalized tips, install the optional local model with scripts/setup_llm.sh.": "Osobní tipy zpřístupníš instalací volitelného místního modelu pomocí scripts/setup_llm.sh.",
+        "Czech edition": "České vydání",
+        "Dictations": "Diktáty",
+        "Words": "Slova",
         "Reads your last two weeks of dictation — on this Mac only — and tells you what to work on.": "Přečte tvoje diktáty z posledních dvou týdnů — jen na tomto Macu — a řekne, na čem zapracovat.",
         "Analyze my speaking": "Analyzuj můj projev", "Analyze again": "Analyzovat znovu", "Analyzing…": "Analyzuji…",
         "What I noticed": "Čeho jsem si všiml", "Your coach says": "Kouč říká", "Worth reading": "Stojí za přečtení",
@@ -187,7 +199,13 @@ public enum L10n {
         "Settings…": "Nastavení…", "More": "Další", "Stop recording": "Zastavit nahrávání",
         "Shortcuts": "Zkratky", "Dictation": "Diktování", "Meeting": "Schůzka", "Change": "Změnit", "Cancel": "Zrušit", "Press a shortcut…": "Stiskni zkratku…",
         "Hold to talk (release inserts); a quick tap toggles": "Podrž a mluv (puštění vloží); krátký ťuk přepíná",
-        "Changes to shortcuts apply after you restart Vocaret.": "Změny zkratek se projeví po restartu Vocaretu.",
+        "Dictation shortcut": "Zkratka pro diktování", "Change…": "Změnit…", "Reset to default": "Obnovit výchozí",
+        "Press a key with Control, Option, or Command. Escape cancels.": "Stiskni klávesu s Control, Option nebo Command. Esc změnu zruší.",
+        "Finish the current recording before changing a shortcut.": "Před změnou zkratky dokonči probíhající nahrávání.",
+        "Vocaret already uses this shortcut for another action.": "Vocaret už tuto zkratku používá pro jinou akci.",
+        "This shortcut is reserved for a macOS command.": "Tato zkratka je vyhrazená pro příkaz macOS.",
+        "This shortcut is unavailable. Try a different combination.": "Tato zkratka není dostupná. Zkus jinou kombinaci.",
+        "Shortcut unavailable. Set a new one in Settings.": "Zkratka není dostupná. V Nastavení vyber novou.",
         "Language": "Jazyk", "Transcribe": "Přepisovat", "Auto-detect": "Automaticky",
         "Auto-detect chooses between:": "Automatická detekce vybírá mezi:",
         "Transcription": "Přepis", "Interface": "Rozhraní", "Detection languages": "Jazyky pro rozpoznání",
@@ -274,8 +292,6 @@ public enum L10n {
         "Available when running the built Vocaret.app (scripts/build_app.sh).": "Dostupné při spuštění sestavené Vocaret.app (scripts/build_app.sh).",
         "macOS is waiting for your approval in System Settings → General → Login Items.": "macOS čeká na tvé schválení v Nastavení systému → Obecné → Položky přihlášení.",
         "Open…": "Otevřít…", "distinct words per 100": "různých slov ze 100",
-        "is already the meeting shortcut — choose a different one.": "už je zkratka pro schůzky — zvol jinou.",
-        "is already the dictation shortcut — choose a different one.": "už je zkratka pro diktování — zvol jinou.",
     ]
 }
 
