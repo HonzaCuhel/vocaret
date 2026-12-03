@@ -238,8 +238,8 @@ public actor Transcriber {
         return decoder
     }
 
-    /// Dictation uses a single decode for short clips, and splits long clips
-    /// at natural pauses so automatic detection can start fresh.
+    /// Split automatic Nemotron dictation at natural pauses so changing
+    /// languages starts a fresh recognition context.
     public func transcribe(samples: [Float]) async throws -> String {
         try await transcribe(samples: samples, engine: SettingsStore.shared.asrEngine)
     }
@@ -253,15 +253,22 @@ public actor Transcriber {
         let decoder = try decoder(for: engine)
         defer { scheduleUnloadIfConfigured() }
 
+        let ranges = UtteranceChunker().chunks(in: samples)
+        guard !ranges.isEmpty else { return "" }
         let windowSamples = Int(MicRecorder.transcriptionSampleRate * 30)
-        if samples.count <= windowSamples {
-            // Decode only if the VAD finds speech.
-            guard !UtteranceChunker().chunks(in: samples).isEmpty else { return "" }
+        if samples.count <= windowSamples, decoder != .nemotron(.auto) || ranges.count == 1 {
             let segments = try await transcribeChunk(decoder, samples, offset: 0)
             return segments.map(\.text).joined(separator: " ")
         }
-        let segments = try await transcribeChunked(decoder, samples)
-        return segments.map(\.text).joined(separator: " ")
+
+        var parts: [String] = []
+        for range in ranges {
+            try Task.checkCancellation()
+            let offset = Double(range.lowerBound) / MicRecorder.transcriptionSampleRate
+            let segments = try await transcribeChunk(decoder, Array(samples[range]), offset: offset)
+            parts.append(contentsOf: segments.map(\.text))
+        }
+        return parts.joined(separator: " ")
     }
 
     /// Cloud recovery uses the same local language policy as offline speech,
@@ -344,20 +351,6 @@ public actor Transcriber {
             try Task.checkCancellation()
             segments += try await transcribeChunk(decoder, chunk.samples,
                 offset: reader.startTime + Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
-        }
-        return segments
-    }
-
-    private func transcribeChunked(_ decoder: Decoder, _ samples: [Float]) async throws -> [SpokenSegment] {
-        let ranges = UtteranceChunker().chunks(in: samples)
-        // No speech at all → no transcript.
-        guard !ranges.isEmpty else { return [] }
-        Log.info("Transcribing \(ranges.count) utterance chunk(s) from \(String(format: "%.1f", Double(samples.count) / MicRecorder.transcriptionSampleRate))s of audio")
-        var segments: [SpokenSegment] = []
-        for range in ranges {
-            try Task.checkCancellation()
-            let offset = Double(range.lowerBound) / MicRecorder.transcriptionSampleRate
-            segments += try await transcribeChunk(decoder, Array(samples[range]), offset: offset)
         }
         return segments
     }
