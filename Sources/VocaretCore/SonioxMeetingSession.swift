@@ -32,7 +32,7 @@ final class SonioxMeetingSession: MeetingSession {
     }
 
     init(microphone: any DiarizedTranscriptionSession, system: any DiarizedTranscriptionSession,
-         maxBufferedSamples: Int = 16_000 * 120,
+         maxBufferedSamples: Int = MeetingAudioBuffer.defaultMaxSamples,
          onUpdate: @escaping @Sendable (MeetingTranscriptionResult) async -> Void = { _ in }) {
         let buffer = MeetingAudioBuffer(maxSamples: maxBufferedSamples)
         let streams: [Speaker: any DiarizedTranscriptionSession] = [.me: microphone, .them: system]
@@ -110,6 +110,7 @@ final class SonioxMeetingSession: MeetingSession {
 private actor SonioxMeetingState {
     var result = MeetingTranscriptionResult()
     let onUpdate: @Sendable (MeetingTranscriptionResult) async -> Void
+    private var sealedTracks: Set<Speaker> = []
 
     init(onUpdate: @escaping @Sendable (MeetingTranscriptionResult) async -> Void) {
         self.onUpdate = onUpdate
@@ -118,6 +119,12 @@ private actor SonioxMeetingState {
     func setOffset(_ offset: Double, track: Speaker) { result.trackOffsets[track] = offset }
 
     func update(_ segments: [SonioxDiarizedSegment], track: Speaker) async {
+        guard !sealedTracks.contains(track) else { return }
+        replace(segments, track: track)
+        await onUpdate(result)
+    }
+
+    private func replace(_ segments: [SonioxDiarizedSegment], track: Speaker) {
         let source: SpeakerSource = track == .me ? .microphone : .system
         let offset = result.trackOffsets[track] ?? 0
         let aligned = segments.map { segment in
@@ -126,7 +133,6 @@ private actor SonioxMeetingState {
                               ?? .unidentified(source: source))
         }
         if track == .me { result.mine = aligned } else { result.theirs = aligned }
-        await onUpdate(result)
     }
 
     func seal(_ segments: [SonioxDiarizedSegment], track: Speaker, recoveryStart: Double?) async {
@@ -135,7 +141,9 @@ private actor SonioxMeetingState {
         if let recoveryStart, recoveryStart > 0, segments.allSatisfy({ $0.end <= recoveryStart }) {
             result.recoveryStarts[track] = recoveryStart
         }
-        await update(segments, track: track)
+        sealedTracks.insert(track)
+        replace(segments, track: track)
+        await onUpdate(result)
     }
 
     func fail(_ track: Speaker) async {

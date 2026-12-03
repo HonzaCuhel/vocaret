@@ -37,6 +37,27 @@ final class MeetingTranscriptionSessionTests: XCTestCase {
         buffer.finish()
     }
 
+    func testOverflowRecoversFromLastCompleteChunkInsteadOfDecodingInterruptedWord() async {
+        let firstChunk = expectation(description: "known complete chunk")
+        firstChunk.assertForOverFulfill = false
+        let session = MeetingTranscriptionSession(maxBufferedSamples: 48_000, decode: { samples, offset in
+            [SpokenSegment(start: offset, end: offset + Double(samples.count) / 16_000, text: "Known speech")]
+        }, onUpdate: { result in
+            if !result.mine.isEmpty { firstChunk.fulfill() }
+        })
+        session.append(voice + [Float](repeating: 0, count: 24_000), speaker: .me)
+        await fulfillment(of: [firstChunk], timeout: 3)
+        session.append(voice, speaker: .me)
+        session.append([Float](repeating: 0.1, count: 48_001), speaker: .me)
+        var result = await session.finish()
+        XCTAssertEqual(result.failedSpeakers, [.me, .them])
+        XCTAssertEqual(result.mine.map(\.text), ["Known speech"])
+        XCTAssertEqual(result.recoveryStarts[.me], result.mine.last?.end)
+        let end = result.recoveryStarts[.me] ?? 0
+        XCTAssertTrue(result.recover(.me, from: [.init(start: end, end: end + 1, text: "Recovered")]))
+        XCTAssertEqual(result.mine.map(\.text), ["Known speech", "Recovered"])
+    }
+
     func testEmptyMeetingNeverDecodes() async {
         let session = MeetingTranscriptionSession(decode: { _, _ in
             XCTFail("Silence must not invoke the model")

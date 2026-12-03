@@ -28,6 +28,7 @@ struct MeetingTranscriptionResult: Sendable {
 /// Sample-count bounded bridge. Capture never waits for inference; the WAV is
 /// the recovery source if a cold model or slow machine falls behind.
 final class MeetingAudioBuffer: @unchecked Sendable {
+    static let defaultMaxSamples = 16_000 * 120
     struct Packet: Sendable {
         let speaker: Speaker
         let samples: [Float]
@@ -43,7 +44,7 @@ final class MeetingAudioBuffer: @unchecked Sendable {
     private var origin: TimeInterval?
     private var trackOffsets: [Speaker: Double] = [:]
 
-    init(maxSamples: Int = 16_000 * 120) {
+    init(maxSamples: Int = MeetingAudioBuffer.defaultMaxSamples) {
         precondition(maxSamples > 0)
         self.maxSamples = maxSamples
         let pair = AsyncStream<Packet>.makeStream()
@@ -106,12 +107,13 @@ final class MeetingTranscriptionSession: MeetingSession {
     private let task: Task<MeetingTranscriptionResult, Never>
 
     init(
+        maxBufferedSamples: Int = MeetingAudioBuffer.defaultMaxSamples,
         prepare: @escaping @Sendable () async -> Void = {},
         release: @escaping @Sendable () async -> Void = {},
         decode: @escaping Decode,
         onUpdate: @escaping @Sendable (MeetingTranscriptionResult) async -> Void = { _ in }
     ) {
-        let buffer = MeetingAudioBuffer()
+        let buffer = MeetingAudioBuffer(maxSamples: maxBufferedSamples)
         self.buffer = buffer
         task = Task.detached(priority: .userInitiated) {
             await prepare()

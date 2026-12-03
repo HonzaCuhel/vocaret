@@ -70,8 +70,8 @@ final class SonioxMeetingStressTests: XCTestCase {
         XCTAssertFalse(result.needsRecovery)
         XCTAssertGreaterThan(result.mine.count, 10)
         XCTAssertGreaterThan(result.theirs.count, 10)
-        XCTAssertEqual(result.mine.last?.end ?? 0, Double(duration), accuracy: 0.01)
-        XCTAssertEqual(result.theirs.last?.end ?? 0, Double(duration), accuracy: 0.05)
+        XCTAssertEqual((result.mine.last?.end ?? 0) - (result.trackOffsets[.me] ?? 0), Double(duration), accuracy: 0.01)
+        XCTAssertEqual((result.theirs.last?.end ?? 0) - (result.trackOffsets[.them] ?? 0), Double(duration), accuracy: 0.01)
         XCTAssertEqual(result.mine.reduce(0) { $0 + $1.text.split(separator: " ").count }, packets)
         XCTAssertEqual(result.theirs.reduce(0) { $0 + $1.text.split(separator: " ").count }, packets)
         let expectedUpdates = Double(packets * packetDelay) / 250 * 2

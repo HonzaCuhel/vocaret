@@ -59,6 +59,19 @@ final class SonioxMeetingSessionTests: XCTestCase {
         XCTAssertEqual(counts.0 + counts.1, 0)
     }
 
+    func testLateCaptionCannotOverwriteFinishedTrack() async {
+        let microphone = FakeMeetingStream(segments: [.init(speakerID: "1", start: 0, end: 1, text: "Final")])
+        let updates = MeetingUpdates()
+        let session = SonioxMeetingSession(microphone: microphone, system: FakeMeetingStream(segments: [])) {
+            await updates.add($0)
+        }
+        session.append([0.1], speaker: .me)
+        _ = await session.finish()
+        await microphone.publish([.init(speakerID: "2", start: 0, end: 1, text: "Old tentative")])
+        let finalUpdate = await updates.latest
+        XCTAssertEqual(finalUpdate?.mine.map(\.text), ["Final"])
+    }
+
     func testQueueOverflowRequestsWavRecoveryForBothTracks() async {
         let session = SonioxMeetingSession(
             microphone: FakeMeetingStream(segments: []), system: FakeMeetingStream(segments: []),
@@ -106,4 +119,10 @@ private actor FakeMeetingStream: DiarizedTranscriptionSession {
     func finalizedDiarizedSegments() -> [SonioxDiarizedSegment] { segments }
     func recoveryStart() -> Double? { committedUntil }
     func cancel() { cancelled = true }
+    func publish(_ segments: [SonioxDiarizedSegment]) async { await callback?(segments) }
+}
+
+private actor MeetingUpdates {
+    var latest: MeetingTranscriptionResult?
+    func add(_ result: MeetingTranscriptionResult) { latest = result }
 }
