@@ -17,6 +17,16 @@ final class MediaPauserTests: XCTestCase {
         XCTAssertTrue(again.isEmpty)
     }
 
+    func testPreferenceOffLeavesPlayingMusicAlone() async {
+        let fixture = MediaPlayerFixture(state: "playing")
+        let pauser = fixture.pauser(enabled: false)
+        let paused = await withCheckedContinuation { continuation in
+            pauser.pauseIfPlaying { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(paused.isEmpty)
+        XCTAssertEqual(fixture.state, "playing")
+    }
+
     func testAlreadyPausedMusicDoesNotStartAfterDictation() async {
         let fixture = MediaPlayerFixture(state: "paused")
         let pauser = fixture.pauser()
@@ -51,7 +61,7 @@ private final class MediaPlayerFixture: @unchecked Sendable {
         set { lock.lock(); defer { lock.unlock() }; value = newValue }
     }
     init(state: String) { value = state }
-    func pauser() -> MediaPauser {
+    func pauser(enabled: Bool = true) -> MediaPauser {
         MediaPauser(runningApps: { [MediaPauser.Player(name: "Spotify", bundleID: "com.spotify.client")] },
             permission: { _ in 0 }, execute: { [self] script in
                 if script.contains("if player state is playing") {
@@ -61,6 +71,6 @@ private final class MediaPlayerFixture: @unchecked Sendable {
                 if state == "stopped" { return "stopped" }
                 state = "playing"
                 return "playing"
-            })
+            }, shouldPauseMedia: { enabled })
     }
 }

@@ -32,15 +32,20 @@ public final class MediaPauser: @unchecked Sendable {
     private var pausedBrowsers: [Player] = []
     private var pauseActive = false
 
+    private let shouldPauseMedia: @Sendable () -> Bool
     private var suppliedPlayers: (@Sendable () -> [Player])?
     private var suppliedPermission: (@Sendable (Player) -> OSStatus)?
     private var suppliedScript: (@Sendable (String) -> String?)?
 
-    public init() {}
+    public init() {
+        shouldPauseMedia = { SettingsStore.shared.pauseMediaWhileRecording }
+    }
 
     init(runningApps: @escaping @Sendable () -> [Player],
          permission: @escaping @Sendable (Player) -> OSStatus,
-         execute: @escaping @Sendable (String) -> String?) {
+         execute: @escaping @Sendable (String) -> String?,
+         shouldPauseMedia: @escaping @Sendable () -> Bool) {
+        self.shouldPauseMedia = shouldPauseMedia
         suppliedPlayers = runningApps
         suppliedPermission = permission
         suppliedScript = execute
@@ -60,7 +65,7 @@ public final class MediaPauser: @unchecked Sendable {
     /// Ask for the Automation permission at a calm moment (app launch) instead
     /// of mid-recording, where the system prompt would steal focus.
     public func primePermissions() {
-        guard SettingsStore.shared.pauseMediaWhileRecording else { return }
+        guard shouldPauseMedia() else { return }
         let players = runningMediaApps()
         if !players.isEmpty {
             queue.async { [self] in for p in players { _ = probePlayer(p) } }
@@ -71,7 +76,7 @@ public final class MediaPauser: @unchecked Sendable {
             launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: nil
             ) { [weak self] note in
-                guard let self, SettingsStore.shared.pauseMediaWhileRecording,
+                guard let self, self.shouldPauseMedia(),
                       let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       let player = (Self.knownPlayers + BrowserMediaScripts.browsers).first(where: { $0.bundleID == app.bundleIdentifier }) else { return }
                 // The app needs a moment before it answers Apple Events.
@@ -110,7 +115,7 @@ public final class MediaPauser: @unchecked Sendable {
 
     /// Pause every running player that is currently playing. Non-blocking.
     public func pauseIfPlaying(completion: (([Player]) -> Void)? = nil) {
-        guard SettingsStore.shared.pauseMediaWhileRecording else { completion?([]); return }
+        guard shouldPauseMedia() else { completion?([]); return }
         let players = runningMediaApps()
         guard !players.isEmpty else { completion?([]); return }
         queue.async { [self] in
