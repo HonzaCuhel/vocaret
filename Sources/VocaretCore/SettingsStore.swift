@@ -121,12 +121,11 @@ public final class SettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.meetingConsentAcknowledged) }
     }
 
-    /// "whisper" (default), "parakeet" (experimental local), or "soniox"
-    /// (streaming cloud). Anything else falls back to Whisper.
+    /// Local Whisper, Parakeet, or Nemotron; or Soniox streaming in the cloud.
     public var asrEngine: String {
         get {
             let value = defaults.string(forKey: Key.asrEngine)?.lowercased()
-            return ["whisper", "parakeet", "soniox"].contains(value) ? value! : "whisper"
+            return ["whisper", "parakeet", "nemotron", "soniox"].contains(value) ? value! : "whisper"
         }
         set { defaults.set(newValue, forKey: Key.asrEngine) }
     }

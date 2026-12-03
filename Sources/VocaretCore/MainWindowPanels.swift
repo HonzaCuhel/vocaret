@@ -182,6 +182,7 @@ struct SettingsView: View {
                 Picker(L("Speech engine"), selection: $settings.asrEngine) {
                     Text("Whisper").tag("whisper")
                     Text("Parakeet").tag("parakeet")
+                    Text("Nemotron Unified").tag("nemotron")
                     Text(L("Soniox Live")).tag("soniox")
                 }
                 Text(speechEngineDescription)
@@ -384,7 +385,9 @@ struct SettingsView: View {
                 Toggle(L("Pause Spotify / Music while recording, resume after"), isOn: $settings.pauseMedia)
                 Toggle(L("Keep a history of dictations on this Mac"), isOn: $settings.keepDictationHistory)
                 Toggle(L("Keep raw meeting audio after transcribing"), isOn: $settings.keepRecordings)
-                Toggle(L("Keep the speech model loaded (faster, ~800 MB RAM)"), isOn: $settings.keepModelLoaded)
+                Toggle(L(settings.asrEngine == "nemotron"
+                    ? "Keep Nemotron ready for one minute between uses"
+                    : "Keep the speech model loaded (faster, ~800 MB RAM)"), isOn: $settings.keepModelLoaded)
                     .disabled(settings.asrEngine == "soniox")
                 Toggle(L("Start Vocaret at login"), isOn: $settings.startAtLogin)
                     .disabled(!LoginItem.isBundled)
@@ -463,6 +466,8 @@ struct SettingsView: View {
         switch settings.asrEngine {
         case "soniox":
             return L("Live words appear while you speak. Audio is processed in your selected Soniox region.")
+        case "nemotron":
+            return L("Live local dictation in 25 European languages. Downloads about 600 MB. Unsupported languages and multi-language restrictions use Whisper.")
         case "parakeet":
             return L("Fast local transcription. Best for plain Czech; mixed English terms may be less accurate.")
         default:
@@ -659,8 +664,9 @@ struct SettingsSnapshot: Equatable {
         if language != old.language { s.language = language }
         if autoLanguages != old.autoLanguages { s.autoLanguages = autoLanguages }
         if whisperModel != old.whisperModel { s.whisperModel = whisperModel }
-        if asrEngine != old.asrEngine {
-            s.asrEngine = asrEngine
+        if asrEngine != old.asrEngine { s.asrEngine = asrEngine }
+        if asrEngine != old.asrEngine
+            || (asrEngine == "nemotron" && (language != old.language || autoLanguages != old.autoLanguages)) {
             Task { await Transcriber.shared.selectEngine(asrEngine) }
         }
         if sonioxRegion != old.sonioxRegion { s.sonioxRegion = sonioxRegion }
@@ -675,7 +681,10 @@ struct SettingsSnapshot: Equatable {
         if cleanMeetings != old.cleanMeetings { s.cleanMeetings = cleanMeetings }
         if keepRecordings != old.keepRecordings { s.keepRecordings = keepRecordings }
         if keepDictationHistory != old.keepDictationHistory { s.keepDictationHistory = keepDictationHistory }
-        if keepModelLoaded != old.keepModelLoaded { s.keepModelLoaded = keepModelLoaded }
+        if keepModelLoaded != old.keepModelLoaded {
+            s.keepModelLoaded = keepModelLoaded
+            Task { await Transcriber.shared.applyModelResidencyPreference() }
+        }
         if dictationKeyCode != old.dictationKeyCode || dictationModifiers != old.dictationModifiers {
             s.dictationKeyCode = dictationKeyCode; s.dictationModifiers = dictationModifiers
         }

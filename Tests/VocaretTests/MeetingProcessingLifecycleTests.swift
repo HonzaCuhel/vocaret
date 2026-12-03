@@ -8,20 +8,20 @@ final class MeetingProcessingLifecycleTests: XCTestCase {
         let entered = expectation(description: "permission requested")
         let savedHUD = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = true
-        CompanionModel.shared.capturing = false
+        CaptureState.isActive = false
         let controller = MeetingController(requestMicrophone: {
             entered.fulfill()
             await gate.wait()
             return false
         }, acknowledgeConsent: { true })
-        defer { controller.cancel(); HUD.shared.hide(immediately: true); SettingsStore.shared.showHUD = savedHUD }
+        defer { controller.cancel(); HUD.shared.hide(); SettingsStore.shared.showHUD = savedHUD }
         controller.toggle()
         await fulfillment(of: [entered], timeout: 2)
         XCTAssertTrue(HUD.shared.isPanelVisible)
         XCTAssertEqual(HUD.shared.model.phase, .transcribing)
         controller.cancel()
         XCTAssertFalse(HUD.shared.isPanelVisible)
-        XCTAssertFalse(CompanionModel.shared.capturing)
+        XCTAssertFalse(CaptureState.isActive)
         await gate.release()
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(controller.state, .idle)
@@ -35,7 +35,7 @@ final class MeetingProcessingLifecycleTests: XCTestCase {
         let controller = MeetingController()
         let session = BlockingMeetingFinish()
         let entered = expectation(description: "finishing started")
-        defer { controller.cancel(); HUD.shared.hide(immediately: true); settings.showHUD = previousHUD }
+        defer { controller.cancel(); HUD.shared.hide(); settings.showHUD = previousHUD }
         controller.startProcessing(session: session) {
             entered.fulfill()
             _ = await session.finish()
@@ -45,7 +45,7 @@ final class MeetingProcessingLifecycleTests: XCTestCase {
         controller.cancel()
         XCTAssertEqual(controller.state, .idle)
         XCTAssertTrue(session.wasCancelled)
-        XCTAssertFalse(CompanionModel.shared.capturing)
+        XCTAssertFalse(CaptureState.isActive)
     }
 
     func testLateCancelledProcessingCannotFinishANewerMeetingJob() async {
@@ -56,7 +56,7 @@ final class MeetingProcessingLifecycleTests: XCTestCase {
         let second = BlockingMeetingFinish()
         let entered = expectation(description: "first job entered")
         let returned = expectation(description: "old job returned")
-        defer { controller.cancel(); HUD.shared.hide(immediately: true); SettingsStore.shared.showHUD = previousHUD }
+        defer { controller.cancel(); HUD.shared.hide(); SettingsStore.shared.showHUD = previousHUD }
         controller.startProcessing(session: first) {
             entered.fulfill()
             _ = await first.finish()
@@ -69,7 +69,7 @@ final class MeetingProcessingLifecycleTests: XCTestCase {
         await fulfillment(of: [returned], timeout: 2)
         for _ in 0..<10 { await Task.yield() }
         XCTAssertEqual(controller.state, .processing)
-        XCTAssertTrue(CompanionModel.shared.capturing)
+        XCTAssertTrue(CaptureState.isActive)
         XCTAssertFalse(second.wasCancelled)
     }
 }

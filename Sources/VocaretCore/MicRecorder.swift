@@ -72,12 +72,18 @@ public final class MicRecorder: DictationMicrophone {
     private var targetFormat: AVAudioFormat?
     private var file: AVAudioFile?
     private var samples: [Float] = []
-    private var activity = RecordingActivity(sampleRate: MicRecorder.whisperSampleRate)
+    private let activityTailSeconds: Double
+    private var activity: RecordingActivity
     private var _onSamples: (@Sendable ([Float]) -> Void)?
     private let sampleLock = NSLock()
     private var configObserver: NSObjectProtocol?
 
-    public init() {}
+    public convenience init() { self.init(activityTailSeconds: 2) }
+
+    init(activityTailSeconds: Double) {
+        self.activityTailSeconds = activityTailSeconds
+        activity = RecordingActivity(sampleRate: Self.whisperSampleRate, maximumTailSeconds: activityTailSeconds)
+    }
 
     /// Incremental 16 kHz chunks, delivered on the audio callback thread.
     /// Consumers must return quickly and move network work to another task.
@@ -106,7 +112,7 @@ public final class MicRecorder: DictationMicrophone {
         conversionFailures = 0
         sampleLock.lock()
         samples.removeAll()
-        activity = RecordingActivity(sampleRate: Self.whisperSampleRate)
+        activity = RecordingActivity(sampleRate: Self.whisperSampleRate, maximumTailSeconds: activityTailSeconds)
         sampleLock.unlock()
 
         let engine = AVAudioEngine()
@@ -305,7 +311,7 @@ public final class MicRecorder: DictationMicrophone {
         defer { sampleLock.unlock() }
         let result = samples
         samples = []
-        activity = RecordingActivity(sampleRate: Self.whisperSampleRate)
+        activity = RecordingActivity(sampleRate: Self.whisperSampleRate, maximumTailSeconds: activityTailSeconds)
         _onSamples = nil
         return result
     }

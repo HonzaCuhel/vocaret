@@ -5,11 +5,11 @@ This document states exactly what leaves the Mac in each mode.
 
 ## What leaves your Mac
 
-With **Whisper or Parakeet selected**, microphone audio and transcripts stay on
+With **Nemotron, Whisper or Parakeet selected**, microphone audio and transcripts stay on
 the Mac. Speech recognition uses Core ML. Normal dictation makes no additional AI
 formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
-With **Soniox selected**, Vocaret opens a WebSocket to the chosen Soniox EU or
+With **Soniox selected**, Vocaret opens an authenticated WebSocket to the chosen Soniox EU or
 US endpoint while dictation is active. The API key must belong to a project in
 that same region; Soniox notes that regional access may require contacting its
 support. Vocaret sends 16 kHz microphone audio plus
@@ -21,7 +21,9 @@ Cloud dictation stores a recovery WAV in a unique mode-0700 temporary directory
 instead of retaining all audio in RAM. It is removed after completion,
 cancellation or orderly termination; a crash can leave a temporary file until
 system cleanup. Local fallback reads this WAV incrementally; a cloud failure
-does not upload it elsewhere. Soniox documents no storage for
+does not upload it elsewhere. If a compatible Nemotron model is already
+cached, it can also show local captions while a Soniox connection is slow.
+This preview stays on the Mac. Soniox documents no storage for
 real-time requests unless storage is explicitly enabled (Vocaret does not enable
 it) and separate [EU data residency](https://soniox.com/docs/data-residency).
 Review [Soniox security and privacy](https://soniox.com/docs/security-and-privacy)
@@ -50,7 +52,7 @@ and `openai.key` instead; the directory is mode `0700`, each file is mode
 There is no Vocaret analytics, telemetry, crash reporting, account, or operated
 server.
 
-**Three possible downloads, all one-time and all of models, never of your data:**
+**Optional model downloads:**
 
 1. On first launch Vocaret downloads the speech-recognition model (~1.6 GB for
    the default Whisper large-v3-turbo) from Hugging Face (`huggingface.co`,
@@ -65,13 +67,19 @@ server.
    TDT 0.6B v3 Core ML model (~500 MB) from Hugging Face (repository
    `FluidInference/parakeet-tdt-0.6b-v3-coreml`).
 
-After local model downloads, Whisper/Parakeet dictation and local Qwen meeting notes work
+4. Only if you select Nemotron Unified: the quantized NVIDIA Nemotron Unified
+   0.6B streaming Core ML model (about 620 MB) from Hugging Face
+   (`FluidInference/nemotron-labs-unified-asr-0.6b-coreml`), stored in the local
+   Models cache. Batch transcription can download a separate encoder from the
+   same repository. Audio and transcripts are processed on the Mac.
+
+After local model downloads, Nemotron/Whisper/Parakeet dictation and local Qwen meeting notes work
 offline. Soniox and GPT-5 nano each require networking and their own paid API
 access.
 
 ## Live meetings
 
-Meeting transcription follows the selected speech engine. Whisper and Parakeet
+Meeting transcription follows the selected speech engine. Local engines
 stay local and distinguish the microphone from system audio. With Soniox selected,
 both tracks stream to the selected Soniox region over separate continuous
 connections for live speaker diarization. Each connection is a separate billable
@@ -156,23 +164,14 @@ choose Soniox for dictation, Soniox is the external processor for that audio.
 Vocaret is not sandboxed, because the Core Audio process tap and caret insertion
 are not possible inside the App Sandbox.
 
-## Floating conversation and agent memory
+## Data from earlier versions
 
-The optional **Ask assistant** action sends typed messages (or the voice transcript you review
-and send), recent conversation context and **Vocaret's own memory document** to
-the selected Codex or Claude CLI. It uses your existing CLI sign-in and quota;
-provider/account retention policies apply. This is a cloud-capable feature even
-when your speech recognition is local. Meeting transcripts are not automatically
-sent to an agent. No agent is invoked until you press Send or Propose memory edit.
+Earlier versions could save a conversation and memory document in the local
+`Companion` directory under Vocaret's Application Support directory. Updating
+Vocaret preserves those files. The current app has no floating conversation
+or memory editor and no longer loads those files.
 
-Vocaret stores the latest 80 chat messages and `MEMORY.md` under its Application
-Support `Companion` directory (directory 0700, files 0600). New conversation clears
-the saved chat. The memory editor can replace or empty the document. Requests use
-up to 48 KB of recent chat; omitted older turns are explicitly marked. Agents
-return memory proposals for review; Save memory applies them and refuses to
-overwrite a document changed since it was opened. Neither agent's global memory
-or configuration is modified. CLI session persistence is disabled; temporary
-request/response files are private and deleted after completion/cancellation.
+## Media playback
 
 YouTube playback control uses Automation and browser JavaScript through Apple
 Events, restricted to YouTube video elements. It reads no page text or browsing
@@ -181,8 +180,3 @@ video source and playback position. Closing or navigating a tab discards its
 marker. Allow JavaScript from Apple Events must be enabled in the chosen browser;
 denied permissions are skipped. Spotify and Music continue to use their native
 playback-state controls. Meeting capture never mutes system audio globally.
-
-The Dictate panel's **Remember** button prepares a local memory draft containing
-the last completed dictation. It makes no Codex/Claude request and does not change
-the saved memory until you press Save memory. Cancel discards the draft. Saved
-memory is included only in subsequent explicit agent requests, as described above.

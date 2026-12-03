@@ -378,16 +378,14 @@ section[id] {
   color: var(--muted);
   font-size: 15px;
 }
-.film {
+.dictation {
   padding-top: 70px;
 }
-.film video {
+.recorder-shot {
   display: block;
-  width: 100%;
+  width: min(100%, 896px);
   height: auto;
-  aspect-ratio: 16/9;
   border-radius: 17px;
-  background: #111521;
   border: 1px solid var(--line);
 }
 figcaption {
@@ -481,58 +479,6 @@ dd {
   font-size: 9px;
   color: var(--muted);
   padding-top: 20px;
-}
-.memory {
-  background: linear-gradient(120deg, #10131f, #0b1017);
-}
-.memory-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 80px;
-  margin-top: 24px;
-}
-.memory h2 {
-  font-size: clamp(48px, 6vw, 85px);
-  line-height: 1.07;
-}
-.memory em {
-  font-style: normal;
-  color: var(--violet);
-}
-.lead {
-  font-size: 21px;
-  letter-spacing: -0.025em;
-  max-width: 29ch;
-}
-.memory ol {
-  list-style: none;
-  padding: 0;
-  margin: 28px 0;
-}
-.memory li {
-  display: flex;
-  gap: 24px;
-  padding: 22px 0;
-  border-top: 1px solid var(--line);
-}
-.memory li > span {
-  font-size: 11px;
-  color: var(--violet);
-  padding-top: 4px;
-}
-.memory li p,
-.agent-note p {
-  color: var(--muted);
-  font-size: 13px;
-  margin-top: 8px;
-}
-.agent-note {
-  border-left: 2px solid var(--violet);
-  padding-left: 22px;
-  margin-top: 24px;
-}
-.agent-note h3 {
-  font-size: 15px;
 }
 .choice-row {
   display: grid;
@@ -680,8 +626,7 @@ footer p {
     top: 543px;
   }
   .section-heading,
-  .meeting,
-  .memory-layout {
+  .meeting {
     gap: 35px;
   }
   .meeting-visual {
@@ -778,8 +723,7 @@ footer p {
     padding: 65px var(--gutter);
   }
   .section-heading,
-  .meeting,
-  .memory-layout {
+  .meeting {
     grid-template-columns: 1fr;
     gap: 28px;
   }
@@ -792,18 +736,6 @@ footer p {
   .meeting-visual {
     margin-top: 12px;
     transform: none;
-  }
-  .memory-layout {
-    gap: 36px;
-  }
-  .memory h2 {
-    font-size: 58px;
-  }
-  .memory h2 br:nth-child(2) {
-    display: none;
-  }
-  .memory h2 em {
-    display: block;
   }
   .choice-row {
     grid-template-columns: 1fr auto;
@@ -830,7 +762,7 @@ footer p {
     order: 3;
     width: 100%;
   }
-  .film video {
+  .recorder-shot {
     border-radius: 10px;
   }
 }

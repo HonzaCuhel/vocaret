@@ -66,6 +66,21 @@ final class SpeechPauseTests: XCTestCase {
         XCTAssertTrue(SpeechPause.shouldSpeculate(on: second, alreadySpeculatedCount: first.count))
     }
 
+    func testFastLocalPreviewRequiresNewSpeechButDoesNotWaitForAPause() {
+        var activity = RecordingActivity(sampleRate: rate)
+        activity.append(speech(0.2))
+        XCTAssertFalse(SpeechPause.shouldPreview(on: activity.snapshot(tailSeconds: 1.5), after: 0))
+        activity.append(speech(0.35))
+        let first = activity.snapshot(tailSeconds: 1.5)
+        XCTAssertTrue(SpeechPause.shouldPreview(on: first, after: 0))
+        XCTAssertFalse(SpeechPause.shouldSpeculate(on: first, alreadySpeculatedCount: 0))
+
+        activity.append(silence(1.6))
+        XCTAssertFalse(SpeechPause.shouldPreview(on: activity.snapshot(tailSeconds: 1.5), after: first.sampleCount))
+        activity.append(speech(0.4))
+        XCTAssertTrue(SpeechPause.shouldPreview(on: activity.snapshot(tailSeconds: 1.5), after: first.sampleCount))
+    }
+
     // MARK: - Is the early transcript still complete?
 
     func testEarlyTranscriptIsUsedWhenOnlySilenceFollowed() {
@@ -79,6 +94,12 @@ final class SpeechPauseTests: XCTestCase {
         let early = speech(2.0) + silence(0.6)
         let final = early + speech(1.5) + silence(0.3)
         XCTAssertFalse(SpeechPause.covers(early.count, of: final))
+    }
+
+    func testAudiblePartialFinalFrameRejectsEarlyTranscript() {
+        let early = speech(2.0) + silence(0.6)
+        XCTAssertFalse(SpeechPause.covers(early.count, of: early + speech(0.025)))
+        XCTAssertTrue(SpeechPause.covers(early.count, of: early + silence(0.025)))
     }
 
     func testTrailingSilenceIsNilWithoutSpeech() {

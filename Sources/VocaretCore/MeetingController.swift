@@ -13,7 +13,7 @@ public final class MeetingController {
 
     public private(set) var state: State = .idle {
         didSet {
-            CompanionModel.shared.capturing = state != .idle
+            CaptureState.isActive = state != .idle
             AppModel.shared.meetingState = state
             onStateChange?(state)
         }
@@ -51,8 +51,8 @@ public final class MeetingController {
     public func toggle() {
         switch state {
         case .idle:
-            guard !isStarting, !CompanionModel.shared.capturing else { return }
-            CompanionModel.shared.capturing = true
+            guard !isStarting, !CaptureState.isActive else { return }
+            CaptureState.isActive = true
             start()
         case .recording:
             finish()
@@ -68,9 +68,9 @@ public final class MeetingController {
             startupTask = nil
             isStarting = false
             cancelLiveSession()
-            CompanionModel.shared.capturing = false
+            CaptureState.isActive = false
             unregisterCancelHotkey()
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
             return
         }
         if state == .processing {
@@ -94,7 +94,7 @@ public final class MeetingController {
         AppModel.shared.meetingStartedAt = nil
         deleteRecordings()
         SoundPlayer.play(.stop)
-        HUD.shared.hide(immediately: true)
+        HUD.shared.hide()
         unregisterCancelHotkey()
         state = .idle
     }
@@ -143,14 +143,12 @@ public final class MeetingController {
 
     private func start() {
         guard #available(macOS 14.4, *) else {
-            CompanionModel.shared.capturing = false
+            CaptureState.isActive = false
             HUD.shared.flash("Meeting capture needs macOS 14.4 or newer")
             return
         }
-        guard acknowledgeConsent?() ?? consentAcknowledged() else { CompanionModel.shared.capturing = false; return }
-        CompanionModel.shared.capturing = true
-        CompanionModel.shared.mode = .meeting
-        CompanionModel.shared.expanded = true
+        guard acknowledgeConsent?() ?? consentAcknowledged() else { CaptureState.isActive = false; return }
+        CaptureState.isActive = true
         isStarting = true
         generation &+= 1
         let owner = generation
@@ -162,7 +160,7 @@ public final class MeetingController {
                     isStarting = false
                     startupTask = nil
                     if state == .idle {
-                        CompanionModel.shared.capturing = false
+                        CaptureState.isActive = false
                         unregisterCancelHotkey()
                     }
                 }
@@ -287,7 +285,7 @@ public final class MeetingController {
             HUD.shared.beginRecording(
                 status: L(options.usesCloudSpeech ? "Live meeting · Soniox · Speaker recognition" : "Live meeting · On this Mac"),
                 hint: "\(SettingsStore.shared.meetingHotkeyLabel) · \(L("Press to finish"))",
-                reopen: false, level: { [weak micRecorder] in micRecorder?.level ?? 0 }
+                level: { [weak micRecorder] in micRecorder?.level ?? 0 }
             )
         }
     }

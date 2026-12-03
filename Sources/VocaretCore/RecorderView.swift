@@ -2,8 +2,11 @@ import SwiftUI
 import AppKit
 
 enum RecorderTranscriptPresentation {
-    static let companionWidth: CGFloat = 392
-    static let companionFont = NSFont.systemFont(ofSize: 14)
+    static let transcriptWidth: CGFloat = 392
+    static let transcriptFont = NSFont.systemFont(ofSize: 14)
+    static let panelWidth: CGFloat = 448
+    static let captionWidth: CGFloat = panelWidth - 36
+    static let captionFont = NSFont.systemFont(ofSize: 17, weight: .medium)
 
     struct Presentation {
         let text: String
@@ -18,8 +21,8 @@ enum RecorderTranscriptPresentation {
     /// them. Sentence counts cannot bound a long, unpunctuated live partial.
     static func presentation(
         _ transcript: String,
-        width: CGFloat = companionWidth,
-        font: NSFont = companionFont,
+        width: CGFloat = transcriptWidth,
+        font: NSFont = transcriptFont,
         lineLimit: Int = 3
     ) -> Presentation {
         let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,24 +64,20 @@ enum RecorderTranscriptPresentation {
 /// The measured suffix is rendered by TextKit too, so SwiftUI's multiline
 /// truncation cannot hide its newest words or substitute a tail ellipsis.
 struct RecorderTranscriptView: View {
-    let transcript: String
-    var width: CGFloat = RecorderTranscriptPresentation.companionWidth
-    var font: NSFont = RecorderTranscriptPresentation.companionFont
-    var lineLimit: Int = 3
-    var alignment: NSTextAlignment = .left
+    let presentation: RecorderTranscriptPresentation.Presentation
+    let revisedCharacters: Int
 
     var body: some View {
-        let presentation = RecorderTranscriptPresentation.presentation(transcript, width: width, font: font, lineLimit: lineLimit)
-        RecorderTranscriptTextView(text: presentation.text, font: font, alignment: alignment)
-            .frame(width: width, height: presentation.height)
+        RecorderTranscriptTextView(text: presentation.text, revisedCharacters: revisedCharacters)
+            .frame(width: RecorderTranscriptPresentation.captionWidth, height: presentation.height)
             .accessibilityLabel(L("Live transcript"))
+            .accessibilityValue(presentation.text)
     }
 }
 
 private struct RecorderTranscriptTextView: NSViewRepresentable {
     let text: String
-    let font: NSFont
-    let alignment: NSTextAlignment
+    let revisedCharacters: Int
 
     func makeNSView(context: Context) -> NSTextView {
         let storage = NSTextStorage()
@@ -100,11 +99,16 @@ private struct RecorderTranscriptTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSTextView, context: Context) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = alignment
-        view.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph,
-        ]))
+        let result = NSMutableAttributedString(string: text, attributes: [
+            .font: RecorderTranscriptPresentation.captionFont, .foregroundColor: NSColor.labelColor
+        ])
+        if revisedCharacters > 0 {
+            let suffix = String(text.suffix(revisedCharacters))
+            let length = suffix.utf16.count
+            result.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
+                range: NSRange(location: result.length - length, length: length))
+        }
+        view.textStorage?.setAttributedString(result)
     }
 }
 
@@ -117,11 +121,26 @@ public final class RecorderModel: ObservableObject {
     @Published public var phase: Phase = .hidden
     @Published public var statusText: String = ""
     @Published public var hintText: String = ""
-    @Published public var partialText: String = ""
+    @Published public var partialText: String = "" {
+        didSet {
+            let oldTail = String(oldValue.suffix(2_048))
+            let newTail = String(partialText.suffix(2_048))
+            let shared = newTail.commonPrefix(with: oldTail).count
+            revisedCharacters = min(36, newTail.count - shared)
+            caption = RecorderTranscriptPresentation.presentation(
+                newTail, width: RecorderTranscriptPresentation.captionWidth,
+                font: RecorderTranscriptPresentation.captionFont
+            )
+        }
+    }
+    private(set) var caption = RecorderTranscriptPresentation.Presentation(text: "", height: 0)
+    private(set) var revisedCharacters = 0
     @Published public var startedAt: Date?
     private var initialRecordingStatus: String?
     /// Read on every frame; nil when nothing is recording.
     public var levelProvider: (() -> Float)?
+
+    var cancelRecording: (() -> Void)?
 
     @Published var insertWithoutFormatting: (() -> Void)?
 
@@ -189,90 +208,130 @@ public struct RecorderPillView: View {
     @ObservedObject var model: RecorderModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let barCount = 5
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let barCount = 7
+    private let cornerRadius: CGFloat = 24
 
     public init(model: RecorderModel) { self.model = model }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(Color(nsColor: .windowBackgroundColor), in: shape)
+                .overlay(shape.strokeBorder(.primary.opacity(0.15)))
+        } else {
+#if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                if contrast == .increased {
+                    content.glassEffect(in: shape)
+                } else {
+                    content.background(Color(nsColor: .windowBackgroundColor)
+                        .opacity(colorScheme == .dark ? 0.30 : 0.46), in: shape)
+                        .glassEffect(.clear, in: shape)
+                }
+            } else {
+                materialBackground(shape)
+            }
+#else
+            materialBackground(shape)
+#endif
+        }
+    }
+
+    private func materialBackground(_ shape: RoundedRectangle) -> some View {
+        content
+            .background(.ultraThinMaterial, in: shape)
+            .overlay(shape.strokeBorder(.primary.opacity(0.12)))
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
-                indicator.frame(width: 30, height: 22)
+                indicator.frame(width: 38, height: 25)
                 Text(model.compactStatusText)
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .labelColor))
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if model.phase == .recording, let startedAt = model.startedAt {
                     TimelineView(.periodic(from: startedAt, by: 1)) { context in
                         Text(Self.clock(context.date.timeIntervalSince(startedAt)))
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     }
                 }
                 if model.phase == .recording || model.phase == .transcribing {
-                    Button { CompanionModel.shared.cancelRecording?() } label: {
+                    Button { model.cancelRecording?() } label: {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     .help(L("Cancel recording"))
                     .accessibilityLabel(L("Cancel recording"))
                 }
             }
-            if !model.partialText.isEmpty {
-                RecorderTranscriptView(transcript: model.partialText, width: 388,
-                    font: .systemFont(ofSize: 15, weight: .medium), lineLimit: 3)
+            if !model.caption.text.isEmpty {
+                Rectangle().fill(Color(nsColor: .separatorColor))
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
+                RecorderTranscriptView(presentation: model.caption,
+                    revisedCharacters: model.phase == .recording && contrast != .increased ? model.revisedCharacters : 0)
             }
             if !model.hintText.isEmpty {
                 Text(model.hintText)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .frame(width: 420, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(width: RecorderTranscriptPresentation.panelWidth, alignment: .leading)
     }
 
     @ViewBuilder private var indicator: some View {
         switch model.phase {
         case .recording:
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { context in
-                let level = CGFloat(model.levelProvider?() ?? 0)
-                let t = context.date.timeIntervalSinceReferenceDate
-                HStack(alignment: .center, spacing: 3) {
-                    ForEach(0..<barCount, id: \.self) { index in
-                        Capsule(style: .continuous)
-                            .fill(Color.accentColor)
-                            .frame(width: 3, height: barHeight(index: index, level: level, time: t))
+            Group {
+                if reduceMotion {
+                    waveform(level: 0.28, time: 0)
+                } else {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                        waveform(level: CGFloat(model.levelProvider?() ?? 0),
+                                 time: context.date.timeIntervalSinceReferenceDate)
                     }
                 }
-                .frame(width: 30, height: 22)
             }
-            .accessibilityLabel(L("Recording"))
+            .accessibilityHidden(true)
         case .transcribing:
             ProgressView().controlSize(.small)
                 .accessibilityLabel(L("Transcribing"))
         case .message, .hidden:
             Image(systemName: "mic.fill")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
         }
     }
 
-    /// Centre bars swing most; each bar carries a little independent motion so
-    /// a steady voice still looks alive rather than like a static level meter.
-    private func barHeight(index: Int, level: CGFloat, time: TimeInterval) -> CGFloat {
-        let centre = CGFloat(barCount - 1) / 2
-        let distance = abs(CGFloat(index) - centre) / centre        // 0 at centre, 1 at edges
-        let envelope = 1 - 0.55 * distance
-        let wobble = reduceMotion ? 0 : CGFloat(sin(time * (7 + Double(index))) * 0.12)
-        let amplitude = max(0, min(1, level * envelope + wobble * level))
-        return 4 + amplitude * 18
+    private func waveform(level: CGFloat, time: TimeInterval) -> some View {
+        let strength = sqrt(min(max(level, 0), 1))
+        return HStack(spacing: 2) {
+            ForEach(0..<barCount, id: \.self) { index in
+                let distance = abs(Double(index) - 3) / 3
+                let variation = 0.82 + 0.18 * cos(time * 11 - Double(index) * 0.9)
+                let height = 4 + Double(strength) * (1 - 0.55 * distance) * variation * 24
+                Capsule()
+                    .fill(Color.accentColor.opacity(1 - 0.34 * distance))
+                    .frame(width: 3, height: height)
+            }
+        }
+        .frame(width: 38, height: 28)
     }
 
     private static func clock(_ seconds: TimeInterval) -> String {

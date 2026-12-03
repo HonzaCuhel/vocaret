@@ -117,22 +117,35 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.dictationCleanupModel, "local")
     }
 
+    func testNemotronCanBeSelectedAcrossLaunches() {
+        store.asrEngine = "nemotron"
+        XCTAssertEqual(store.asrEngine, "nemotron")
+    }
+
     func testSonioxDoesNotRequireLocalModelPreload() {
         XCTAssertEqual(ModelLifecyclePolicy.preloadTarget(engine: "soniox"), .none)
     }
 
-    func testSwitchingFromWhisperToParakeetUnloadsBothBeforePreload() {
-        XCTAssertEqual(
-            ModelLifecyclePolicy.switchActions(from: "whisper", to: "parakeet"),
-            [.unloadWhisper, .unloadParakeet, .preloadParakeet]
-        )
+    func testNemotronAndTheSonioxFallbackDoNotLoadAtIdleStartup() {
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "soniox", keepLoaded: true))
+        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "whisper", keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "whisper", keepLoaded: false))
     }
 
-    func testSwitchingToSonioxOnlyUnloadsLocalModels() {
-        XCTAssertEqual(
-            ModelLifecyclePolicy.switchActions(from: "parakeet", to: "soniox"),
-            [.unloadWhisper, .unloadParakeet]
-        )
+    func testSwitchingBetweenSonioxAndNemotronKeepsCachedCompatibleModelWarm() {
+        XCTAssertTrue(ModelLifecyclePolicy.keepsNemotronWarm(
+            engine: "soniox", compatibleLanguage: true, cached: true, keepLoaded: true))
+        XCTAssertTrue(ModelLifecyclePolicy.keepsNemotronWarm(
+            engine: "nemotron", compatibleLanguage: true, cached: true, keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.keepsNemotronWarm(
+            engine: "soniox", compatibleLanguage: true, cached: false, keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.keepsNemotronWarm(
+            engine: "soniox", compatibleLanguage: true, cached: true, keepLoaded: false))
+        XCTAssertFalse(ModelLifecyclePolicy.keepsNemotronWarm(
+            engine: "soniox", compatibleLanguage: false, cached: true, keepLoaded: true))
+        XCTAssertFalse(ModelLifecyclePolicy.keepsNemotronWarm(
+            engine: "whisper", compatibleLanguage: true, cached: true, keepLoaded: true))
     }
 
     func testStaleEngineSelectionIsIgnored() {

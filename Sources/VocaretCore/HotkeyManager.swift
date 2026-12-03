@@ -20,47 +20,56 @@ public enum HotkeyID {
 }
 
 /// One logical press per physical hold, shared by Carbon and release watchers.
-/// Hardware polling is armed only after the chord was observed down; otherwise
-/// unavailable hardware state or synthesized shortcuts would look like key-up.
 struct HotkeyPressState {
-    private(set) var isPressed = false
-    private var observedHardwareDown = false
-    private var consecutiveUpSamples = 0
+    private var pressedAt: TimeInterval?
+    private var lastObservedDown: TimeInterval?
+    private var firstObservedUp: TimeInterval?
 
-    mutating func press(chordIsDown: Bool) -> Bool {
+    var isPressed: Bool { pressedAt != nil }
+
+    mutating func press(keyIsDown: Bool, at time: TimeInterval) -> Bool {
         guard !isPressed else { return false }
-        isPressed = true
-        observedHardwareDown = chordIsDown
-        consecutiveUpSamples = 0
+        pressedAt = time
+        lastObservedDown = keyIsDown ? time : nil
+        firstObservedUp = nil
         return true
     }
 
-    mutating func release(chordIsDown: Bool) -> Bool {
-        guard isPressed else { return false }
-        if chordIsDown {
-            observedHardwareDown = true
-            consecutiveUpSamples = 0
-            return false
-        }
-        isPressed = false
-        observedHardwareDown = false
-        consecutiveUpSamples = 0
+    mutating func release(at time: TimeInterval) -> Bool {
+        guard let pressedAt, time >= pressedAt else { return false }
+        self = HotkeyPressState()
         return true
     }
 
-    mutating func poll(chordIsDown: Bool) -> Bool {
-        guard isPressed else { return false }
-        if chordIsDown {
-            observedHardwareDown = true
-            consecutiveUpSamples = 0
-            return false
+    mutating func carbonRelease(keyIsDown: Bool, at time: TimeInterval) -> TimeInterval? {
+        guard let pressedAt, time >= pressedAt, !keyIsDown else { return nil }
+        // Carbon can report a modifier coming up before the trigger. The
+        // trigger being up now confirms a release, and the later of these
+        // timestamps is still a conservative lower bound on the hold.
+        let earliestRelease = max(time, lastObservedDown ?? time)
+        return release(at: earliestRelease) ? earliestRelease : nil
+    }
+
+    mutating func releaseBeforeNewPress(at time: TimeInterval) -> TimeInterval? {
+        guard let firstObservedUp, time >= firstObservedUp, let lastObservedDown else { return nil }
+        return release(at: lastObservedDown) ? lastObservedDown : nil
+    }
+
+    mutating func poll(keyIsDown: Bool, at time: TimeInterval) -> TimeInterval? {
+        guard isPressed else { return nil }
+        if keyIsDown {
+            lastObservedDown = time
+            firstObservedUp = nil
+            return nil
         }
-        guard observedHardwareDown else { return false }
-        consecutiveUpSamples += 1
-        // Require two samples so a transient hardware-state read cannot stop
-        // recording. Actual release events still take effect immediately.
-        guard consecutiveUpSamples >= 2 else { return false }
-        return release(chordIsDown: false)
+        guard let lastObservedDown else { return nil }
+        guard firstObservedUp != nil else {
+            firstObservedUp = time
+            return nil
+        }
+        // The release occurred after the last known down sample. Using this
+        // lower bound prevents polling delay from turning a tap into a hold.
+        return release(at: lastObservedDown) ? lastObservedDown : nil
     }
 }
 
@@ -69,10 +78,10 @@ struct HotkeyPressState {
 public final class HotkeyManager {
     public static let shared = HotkeyManager()
 
-    private var handlers: [UInt32: () -> Void] = [:]
-    private var releaseHandlers: [UInt32: (() -> Void)?] = [:]
+    private var handlers: [UInt32: (TimeInterval) -> Void] = [:]
+    private var releaseHandlers: [UInt32: (TimeInterval) -> Void] = [:]
     private var refs: [UInt32: EventHotKeyRef] = [:]
-    private var chords: [UInt32: (keyCode: UInt32, modifiers: UInt32)] = [:]
+    private var keyCodes: [UInt32: UInt32] = [:]
     private var pressStates: [UInt32: HotkeyPressState] = [:]
     private var physicalReleaseTimer: DispatchSourceTimer?
     private var eventHandlerInstalled = false
@@ -88,6 +97,17 @@ public final class HotkeyManager {
         handler: @escaping () -> Void,
         onRelease: (() -> Void)? = nil
     ) throws {
+        try registerTimed(id: id, keyCode: keyCode, modifiers: modifiers, handler: { _ in handler() },
+            onRelease: onRelease.map { callback in { _ in callback() } })
+    }
+
+    func registerTimed(
+        id: UInt32,
+        keyCode: UInt32,
+        modifiers: UInt32,
+        handler: @escaping (TimeInterval) -> Void,
+        onRelease: ((TimeInterval) -> Void)? = nil
+    ) throws {
         installEventHandlerIfNeeded()
         unregister(id: id)
 
@@ -100,7 +120,7 @@ public final class HotkeyManager {
         refs[id] = ref
         handlers[id] = handler
         releaseHandlers[id] = onRelease
-        chords[id] = (keyCode, modifiers)
+        keyCodes[id] = keyCode
         pressStates[id] = HotkeyPressState()
     }
 
@@ -110,29 +130,36 @@ public final class HotkeyManager {
         }
         handlers.removeValue(forKey: id)
         releaseHandlers.removeValue(forKey: id)
-        chords.removeValue(forKey: id)
+        keyCodes.removeValue(forKey: id)
         pressStates.removeValue(forKey: id)
+        if watchedID == id { endReleaseWatch() }
         stopPhysicalReleaseTimerIfIdle()
     }
 
-    fileprivate func fire(id: UInt32, released: Bool) {
-        guard let chord = chords[id] else { return }
-        let chordIsDown = Self.isChordPhysicallyDown(keyCode: chord.keyCode, modifiers: chord.modifiers)
+    private func fire(id: UInt32, released: Bool, at time: TimeInterval) {
+        guard let keyCode = keyCodes[id] else { return }
+        let keyIsDown = Self.isKeyDown(keyCode)
         if released {
-            guard pressStates[id]?.release(chordIsDown: chordIsDown) == true else { return }
-            stopPhysicalReleaseTimerIfIdle()
-            releaseHandlers[id]??()
+            guard let releasedAt = pressStates[id]?.carbonRelease(keyIsDown: keyIsDown, at: time) else { return }
+            deliverRelease(id: id, at: releasedAt)
         } else {
-            guard pressStates[id]?.press(chordIsDown: chordIsDown) == true else { return }
+            // A second real Carbon press can confirm an observed up sample
+            // before the polling timer gets its second confirmation.
+            if let releasedAt = pressStates[id]?.releaseBeforeNewPress(at: time) {
+                deliverRelease(id: id, at: releasedAt)
+            }
+            guard keyCodes[id] == keyCode else { return }
+            guard pressStates[id]?.press(keyIsDown: keyIsDown, at: time) == true else { return }
+            if releaseHandlers[id] != nil { beginReleaseWatch(id: id, keyCode: keyCode) }
             startPhysicalReleaseTimerIfNeeded()
-            handlers[id]?()
+            handlers[id]?(time)
         }
     }
 
-    private static func isChordPhysicallyDown(keyCode: UInt32, modifiers: UInt32) -> Bool {
-        guard let key = CGKeyCode(exactly: keyCode),
-              CGEventSource.keyState(.hidSystemState, key: key) else { return false }
-        return CGEventSource.flagsState(.hidSystemState).isSuperset(of: cgFlags(carbonModifiers: modifiers))
+    private static func isKeyDown(_ keyCode: UInt32) -> Bool {
+        guard let key = CGKeyCode(exactly: keyCode) else { return false }
+        return CGEventSource.keyState(.hidSystemState, key: key)
+            || CGEventSource.keyState(.combinedSessionState, key: key)
     }
 
     private func startPhysicalReleaseTimerIfNeeded() {
@@ -141,11 +168,11 @@ public final class HotkeyManager {
         timer.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50), leeway: .milliseconds(10))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
+            let time = GetCurrentEventTime()
             for id in Array(self.pressStates.keys) {
-                guard let chord = self.chords[id] else { continue }
-                let down = Self.isChordPhysicallyDown(keyCode: chord.keyCode, modifiers: chord.modifiers)
-                if self.pressStates[id]?.poll(chordIsDown: down) == true {
-                    self.releaseHandlers[id]??()
+                guard let key = self.keyCodes[id] else { continue }
+                if let releasedAt = self.pressStates[id]?.poll(keyIsDown: Self.isKeyDown(key), at: time) {
+                    self.deliverRelease(id: id, at: releasedAt)
                 }
             }
             self.stopPhysicalReleaseTimerIfIdle()
@@ -160,52 +187,32 @@ public final class HotkeyManager {
         physicalReleaseTimer = nil
     }
 
-    private func acceptWatchedRelease(keyCode: UInt32, modifiers: UInt32) -> Bool {
-        guard !Self.isChordPhysicallyDown(keyCode: keyCode, modifiers: modifiers) else { return false }
-        let matchingIDs = chords.compactMap { id, chord in
-            chord.keyCode == keyCode && chord.modifiers == modifiers ? id : nil
-        }
-        var accepted = matchingIDs.isEmpty
-        for id in matchingIDs {
-            if pressStates[id]?.release(chordIsDown: false) == true { accepted = true }
-        }
-        stopPhysicalReleaseTimerIfIdle()
-        return accepted
-    }
-
     // MARK: - Release watching (push-to-talk)
 
     private var releaseMonitors: [Any] = []
+    private var watchedID: UInt32?
 
-    /// Carbon's `kEventHotKeyReleased` is not delivered reliably, so
-    /// push-to-talk also watches the event stream: the chord counts as
-    /// released as soon as the key comes up or the modifiers are let go.
-    /// Requires Accessibility (already needed to insert text).
-    public func beginReleaseWatch(keyCode: UInt32, modifiers: UInt32, onRelease: @escaping () -> Void) {
+    private func deliverRelease(id: UInt32, at time: TimeInterval) {
+        if watchedID == id { endReleaseWatch() }
+        stopPhysicalReleaseTimerIfIdle()
+        releaseHandlers[id]?(time)
+    }
+
+    /// Watch the trigger itself while held. Its original key-up timestamp still
+    /// applies when the event is delivered after the next physical press.
+    private func beginReleaseWatch(id: UInt32, keyCode: UInt32) {
         endReleaseWatch()
-        let required = Self.nsFlags(carbonModifiers: modifiers)
-        var fired = false
+        watchedID = id
         let handler: (NSEvent) -> Void = { [weak self] event in
-            guard let self, !fired else { return }
-            let released: Bool
-            switch event.type {
-            case .keyUp where UInt32(event.keyCode) == keyCode:
-                released = true
-            case .flagsChanged:
-                let current = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                released = !current.isSuperset(of: required)
-            default:
-                released = false
-            }
-            guard released, self.acceptWatchedRelease(keyCode: keyCode, modifiers: modifiers) else { return }
-            fired = true
-            onRelease()
+            guard let self, self.watchedID == id, self.keyCodes[id] == keyCode,
+                  UInt32(event.keyCode) == keyCode,
+                  self.pressStates[id]?.release(at: event.timestamp) == true else { return }
+            self.deliverRelease(id: id, at: event.timestamp)
         }
-        // Global monitor sees other apps' events; local sees our own.
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.keyUp, .flagsChanged], handler: handler) {
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyUp, handler: handler) {
             releaseMonitors.append(global)
         }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: [.keyUp, .flagsChanged], handler: { event in
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .keyUp, handler: { event in
             handler(event)
             return event
         }) {
@@ -213,7 +220,8 @@ public final class HotkeyManager {
         }
     }
 
-    public func endReleaseWatch() {
+    private func endReleaseWatch() {
+        watchedID = nil
         for monitor in releaseMonitors {
             NSEvent.removeMonitor(monitor)
         }
@@ -284,9 +292,10 @@ public final class HotkeyManager {
             )
             guard status == noErr else { return status }
             let released = GetEventKind(event) == UInt32(kEventHotKeyReleased)
+            let time = GetEventTime(event)
             let manager = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
             DispatchQueue.main.async {
-                manager.fire(id: hotKeyID.id, released: released)
+                manager.fire(id: hotKeyID.id, released: released, at: time)
             }
             return noErr
         }

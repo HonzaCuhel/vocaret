@@ -14,6 +14,10 @@ public enum InsertOutcome: Equatable {
     /// The user switched apps between speaking and the transcript being ready;
     /// text is on the clipboard rather than pasted into the wrong window.
     case targetChanged(String)
+    /// Clipboard fallback for a shortcut whose modifier keys are still held.
+    case modifiersHeld
+    /// The dictation was canceled while waiting to paste.
+    case cancelled
 
     public var didInsert: Bool {
         self == .insertedViaAccessibility || self == .pastedViaClipboard
@@ -37,19 +41,7 @@ public enum TextInserter {
             return .noAccessibility
         }
 
-        // The stop hotkey is a ⌃⌥ chord; if the user still holds those keys
-        // when ⌘V is posted, the target app receives ⌃⌥⌘V and nothing pastes.
-        await waitForModifiersReleased()
-
-        if let targetPID {
-            let current = NSWorkspace.shared.frontmostApplication
-            if let current, current.processIdentifier != targetPID {
-                copyToClipboard(text)
-                let name = current.localizedName ?? "another app"
-                Log.warn("Frontmost app changed since recording; transcript left on clipboard")
-                return .targetChanged(name)
-            }
-        }
+        if let outcome = copyIfTargetChanged(text, targetPID: targetPID) { return outcome }
 
         // 1. Preferred: write into the focused text element directly. Cannot be
         //    swallowed by apps that ignore synthetic events, and leaves the
@@ -57,6 +49,18 @@ public enum TextInserter {
         if insertViaAccessibility(text) {
             Log.info("Inserted via Accessibility API")
             return .insertedViaAccessibility
+        }
+
+        // Physical modifiers only matter for the synthesized paste shortcut.
+        let modifiersReleased = await waitForModifiersReleased(timeout: .milliseconds(1_500)) {
+            watchedModifiers.contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
+        }
+        guard !Task.isCancelled else { return .cancelled }
+        if let outcome = copyIfTargetChanged(text, targetPID: targetPID) { return outcome }
+        guard modifiersReleased else {
+            copyToClipboard(text)
+            Log.warn("Shortcut modifiers still held; transcript left on clipboard")
+            return .modifiersHeld
         }
 
         // 2. Fallback: clipboard + ⌘V (Electron, Chrome, terminals…).
@@ -76,6 +80,14 @@ public enum TextInserter {
             restore(saved, to: pasteboard)
         }
         return .pastedViaClipboard
+    }
+
+    private static func copyIfTargetChanged(_ text: String, targetPID: pid_t?) -> InsertOutcome? {
+        guard let targetPID, let current = NSWorkspace.shared.frontmostApplication,
+              current.processIdentifier != targetPID else { return nil }
+        copyToClipboard(text)
+        Log.warn("Frontmost app changed since recording; transcript left on clipboard")
+        return .targetChanged(current.localizedName ?? "another app")
     }
 
     private static func copyToClipboard(_ text: String) {
@@ -107,19 +119,23 @@ public enum TextInserter {
         ) == .success
     }
 
-    private static func waitForModifiersReleased(timeout: TimeInterval = 1.5) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        let watched: [CGKeyCode] = [
-            CGKeyCode(kVK_Control), CGKeyCode(kVK_RightControl),
-            CGKeyCode(kVK_Option), CGKeyCode(kVK_RightOption),
-            CGKeyCode(kVK_Shift), CGKeyCode(kVK_RightShift),
-            CGKeyCode(kVK_Command), CGKeyCode(kVK_RightCommand),
-        ]
-        while Date() < deadline {
-            let anyDown = watched.contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
-            if !anyDown { return }
-            try? await Task.sleep(nanoseconds: 30_000_000)
+    private static let watchedModifiers = [
+        CGKeyCode(kVK_Control), CGKeyCode(kVK_RightControl),
+        CGKeyCode(kVK_Option), CGKeyCode(kVK_RightOption),
+        CGKeyCode(kVK_Shift), CGKeyCode(kVK_RightShift),
+        CGKeyCode(kVK_Command), CGKeyCode(kVK_RightCommand),
+    ]
+
+    static func waitForModifiersReleased(timeout: Duration, anyDown: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while !Task.isCancelled {
+            if !anyDown() { return true }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return false }
+            do { try await Task.sleep(for: min(.milliseconds(30), remaining)) }
+            catch { return false }
         }
+        return false
     }
 
     private static func postCmdV() {

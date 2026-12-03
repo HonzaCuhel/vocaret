@@ -201,7 +201,7 @@ private actor DiarizationTestTransport: SonioxTransport {
         self.blockConnect = blockConnect
     }
 
-    func connect(to _: URL) async throws {
+    func connect(to _: URL, apiKey _: String) async throws {
         if blockConnect { try await waitForStartCancellation() }
     }
 

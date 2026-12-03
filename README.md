@@ -14,53 +14,17 @@
   <img src="https://img.shields.io/badge/macOS-14.4%2B-black" alt="macOS 14.4+">
   <img src="https://img.shields.io/badge/Apple%20Silicon-required-black" alt="Apple Silicon required">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.2.0-orange" alt="v0.2.0">
+  <img src="https://img.shields.io/badge/DMG-v0.2.2-orange" alt="Prebuilt DMG v0.2.2">
 </p>
 
 <p align="center">
   <a href="https://honzacuhel.github.io/vocaret/"><strong>Project website · Installation &amp; usage guide →</strong></a>
 </p>
 
-<p align="center">
-  <a href="https://honzacuhel.github.io/vocaret/#demo">
-    <img src="docs/assets/vocaret-companion-poster.jpg" width="760"
-         alt="Vocaret: a floating glass companion, voice-reactive 3D sphere and explicit Remember action">
-  </a>
-</p>
+> **Apple Silicon preview.** The current source includes live dictation with
+> Nemotron and Soniox, meeting improvements, and a simpler recorder. The latest
+> prebuilt DMG is v0.2.2. Read [the current limitations](#limitations) before installing.
 
-<p align="center">
-  <a href="https://honzacuhel.github.io/vocaret/#demo"><strong>▶ Watch the 36-second product film →</strong></a>
-</p>
-
-> **Status: v0.2.2.** An early Apple Silicon release, tested on one Mac. Read
-> [the current limitations](#limitations) before installing.
-
-
-## Floating companion
-
-A translucent native panel with a voice-reactive **3D particle sphere** keeps
-recording controls near your work. It hides after six seconds of idle time;
-hovering, recording, meetings, unsent assistant text and memory editing keep it
-visible. Reopen it with **Show floating panel** in the menu bar.
-
-- **Dictate** inserts at the cursor with `⌃⌥D`.
-- **Remember** opens your last dictation as an editable, local memory draft.
-  Nothing is sent to an agent. Only **Save memory** writes the document.
-- **Ask assistant** continues from your last dictation, with retained conversation
-  context. Review the request and press Send to use your signed-in Codex or Claude
-  CLI. Its microphone adds text to the composer; the global shortcut still dictates
-  into your working app.
-- **Meeting** shows live, local microphone + system-audio transcription.
-
-Codex and Claude share Vocaret's own memory document when explicitly invoked.
-They can **propose** edits; you review and save them. This does not edit their
-private memory databases or attach to an existing agent task. Ordinary dictation
-never invokes these agents or automatically modifies memory.
-
-Spotify, Music and YouTube can pause during recording and resume afterward.
-YouTube needs browser Automation and JavaScript permissions. See
-[setup and verification](docs/floating-companion.md) and
-[privacy details](PRIVACY.md#floating-conversation-and-agent-memory).
 
 ## What it does
 
@@ -68,12 +32,12 @@ YouTube needs browser Automation and JavaScript permissions. See
   cursor. A quick tap toggles recording.
 - **Multilingual dictation** — language is detected per utterance, including
   Czech, English, German, and other languages supported by the selected engine.
-- **Local or live** — use local Whisper/Parakeet, or bring a Soniox key for live
+- **Local or live** — use local Nemotron/Whisper/Parakeet, or bring a Soniox key for live
   words with automatic local fallback.
 - **Meeting transcription** — `⌃⌥M` captures microphone and system audio without
   a virtual audio driver. With Soniox selected, continuous streams identify
   individual voices as `Call · Speaker 1`, `Call · Speaker 2`, and separate
-  microphone speakers. Local Whisper/Parakeet distinguish `Me` / `Them` by source.
+  microphone speakers. Local engines distinguish `Me` / `Them` by source.
   The Meetings window follows live speaker-labelled passages.
 - **Meeting notes** — choose local Qwen or GPT-5 nano for optional notes.
   GPT-5 nano uses the OpenAI API. Notes contain a summary, decisions, action items and open questions,
@@ -85,7 +49,7 @@ YouTube needs browser Automation and JavaScript permissions. See
   including long sentences without punctuation. The complete transcript is
   preserved for insertion and history.
 
-Whisper, Parakeet, and Qwen through llama.cpp run locally. Soniox is an explicit
+Nemotron, Whisper, Parakeet, and Qwen through llama.cpp run locally. Soniox is an explicit
 opt-in for live dictation and meeting audio; GPT-5 nano is a separate opt-in that
 receives meeting transcript text for optional notes. See [PRIVACY.md](PRIVACY.md)
 for the exact data flow. Speaker numbers belong to a single meeting and audio
@@ -95,12 +59,12 @@ source; they do not identify real names or track voices between meetings.
 
 - **Apple Silicon** Mac (M1 or newer)
 - **macOS 14.4+**
-- Xcode or the Command Line Tools, to build
+- Swift 6 or later via Xcode or the Command Line Tools, to build
 - ~1.6 GB for the default speech model; ~2.4 GB more for optional cleanup
 
 ## Install
 
-The source includes meeting improvements newer than the published 0.2.2 download below.
+Build from source for the current features. The published v0.2.2 DMG is an earlier preview.
 
 Download the [Vocaret 0.2.2 Apple Silicon DMG](https://github.com/HonzaCuhel/vocaret/releases/download/v0.2.2/Vocaret-0.2.2-macOS-arm64.dmg)
 from the [release page](https://github.com/HonzaCuhel/vocaret/releases/tag/v0.2.2).
@@ -163,7 +127,18 @@ settings. The menu also exposes the latest dictation if insertion fails.
    requires an EU project key and **European Union**.
 4. Connect. Settings shows current-month realtime cost, requests, and duration.
 
-Soniox is optional and paid. Select Whisper or Parakeet for fully local use.
+Soniox is optional and paid. Select Nemotron Unified, Whisper, or Parakeet for fully local use. Nemotron's
+Core ML model supports 25 European languages and can switch between them in
+automatic mode. Local dictation streams text as you speak and refreshes the
+language context at natural pauses. The streaming model is about 620 MB.
+Batch transcription can download a separate encoder. An explicit single language is used as a prompt. Explicit
+unsupported languages and hard restrictions to multiple languages use Whisper.
+Nemotron loads when local dictation, meeting transcription, or cloud recovery
+needs it. The first dictation after an idle period may wait for Core ML. Vocaret
+starts recording immediately and buffers up to one minute for live transcription
+while the model loads. **Keep Nemotron ready for one minute between uses** keeps
+the model warm for a minute of inactivity. Turning it off releases the model
+after the active work ends.
 Automatic detection is unrestricted by default, including German. Choose a
 fixed language or a restricted set under **Settings → Detection languages**
 when needed; previously saved restrictions are preserved. Selected languages use Soniox's
@@ -172,15 +147,34 @@ to reduce accidental switches; recognition is still best-effort.
 Use **All supported languages** to remove a saved restriction. If the live
 connection fails, the panel reports it while microphone recording continues;
 the retained audio is transcribed locally after you release the shortcut.
-Stalled audio sends time out after 10 seconds, and finalization after 5 seconds.
+Dictation starts as soon as the microphone is ready, while Soniox connects in
+parallel. Up to 12 seconds of audio are buffered in 100 ms packets. The
+dictation stream uses 16 kHz, 16-bit mono PCM. Stalled
+dictation sends time out after 2 seconds when the local backup is ready.
+Soniox does not preload a local model. If a compatible Nemotron backup is
+already warm from recent recovery, the panel continues
+with local captions until Soniox catches up. If a local caption is still active
+on release, Nemotron starts recovery while Soniox has 250 ms to return a final
+result. With a cloud caption and a ready backup, the deadline is 1.2 seconds.
+If the connection ends before the terminal message, Vocaret can still use
+fully committed Soniox text when the provider confirms coverage of all sent
+audio.
 
 ### Floating panel
 
-The dictation shortcut always opens a compact, non-activating recorder with live
-text. It shows processing while speech recognition finishes and closes as soon
-as text is inserted or copied. Escape or the close button cancels. There are no
-assistant tabs, model controls or overlay-visibility switches in this flow.
-The separate companion remains available from the menu.
+The dictation shortcut opens a compact, non-activating recorder. The microphone
+drives the waveform, and the larger rolling caption shows what the engine hears
+while you speak, including revisions to recent words and punctuation.
+On macOS 26 the panel uses clear Liquid Glass. It shows processing while recognition
+finishes and closes when text is inserted or copied. Escape or the close button
+cancels recording. Meeting captions stay compact in the floating panel, with the
+full feed in the desktop Meetings view. Coach is available in the desktop window.
+
+![The compact Vocaret recorder displaying a live Czech caption](docs/assets/vocaret-recorder.png)
+
+Spotify, Music and YouTube can pause during recording and resume afterward.
+YouTube needs browser Automation and JavaScript permissions. See the
+[media playback privacy details](PRIVACY.md#media-playback).
 
 ### Immediate dictation and meeting notes
 
@@ -218,7 +212,7 @@ behavior. Advanced options are also available through `defaults`:
 
 ```bash
 defaults write com.jancuhel.vocaret whisperModel openai_whisper-large-v3-v20240930_626MB
-defaults write com.jancuhel.vocaret asrEngine parakeet   # or: whisper
+defaults write com.jancuhel.vocaret asrEngine nemotron   # or: whisper, parakeet
 defaults write com.jancuhel.vocaret sonioxRegion eu      # or: us
 defaults write com.jancuhel.vocaret asrEngine soniox
 defaults write com.jancuhel.vocaret dictationCleanupModel gpt-5-nano # meeting notes only; or: local
@@ -283,7 +277,6 @@ swift build
 .build/debug/Vocaret --transcribe audio.wav [--language auto|cs|en|de|…]
 open -W -a ~/Applications/Vocaret.app --args --selftest all 8 --out /tmp/selftest.log
 .build/release/Vocaret --coach
-.build/release/Vocaret --render-companion /tmp/companion # synthetic glass panel previews
 .build/release/Vocaret --render-window /tmp/ui
 .build/release/Vocaret --render-meetings /tmp/meeting-ui # synthetic light/dark previews
 .build/release/Vocaret --selftest meeting-stream # cached Whisper + synthetic speech; no capture

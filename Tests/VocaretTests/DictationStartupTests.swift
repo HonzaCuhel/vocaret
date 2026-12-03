@@ -11,7 +11,7 @@ final class DictationStartupTests: XCTestCase {
         var calls = 0
         let previous = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = true
-        CompanionModel.shared.capturing = false
+        CaptureState.isActive = false
         let controller = DictationController(requestMicrophone: {
             calls += 1
             if calls == 1 {
@@ -25,7 +25,7 @@ final class DictationStartupTests: XCTestCase {
         })
         defer {
             controller.cancel()
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
             SettingsStore.shared.showHUD = previous
         }
         controller.toggle()
@@ -35,12 +35,12 @@ final class DictationStartupTests: XCTestCase {
         await fulfillment(of: [secondStarted], timeout: 2)
         await firstGate.open()
         for _ in 0..<20 { await Task.yield() }
-        XCTAssertTrue(CompanionModel.shared.capturing)
+        XCTAssertTrue(CaptureState.isActive)
         XCTAssertEqual(HUD.shared.model.phase, .transcribing)
         controller.cancel()
         await secondGate.open()
         for _ in 0..<20 { await Task.yield() }
-        XCTAssertFalse(CompanionModel.shared.capturing)
+        XCTAssertFalse(CaptureState.isActive)
         XCTAssertEqual(HUD.shared.model.phase, .hidden)
     }
 
@@ -49,7 +49,7 @@ final class DictationStartupTests: XCTestCase {
         let started = expectation(description: "request entered")
         let previous = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = true
-        CompanionModel.shared.capturing = false
+        CaptureState.isActive = false
         let controller = DictationController(requestMicrophone: {
             started.fulfill()
             await gate.wait()
@@ -57,17 +57,17 @@ final class DictationStartupTests: XCTestCase {
         })
         defer {
             controller.cancel()
-            HUD.shared.hide(immediately: true)
+            HUD.shared.hide()
             SettingsStore.shared.showHUD = previous
         }
         controller.toggle()
         await fulfillment(of: [started], timeout: 2)
         XCTAssertTrue(HUD.shared.isPanelVisible)
         XCTAssertEqual(HUD.shared.model.phase, .transcribing)
-        XCTAssertTrue(CompanionModel.shared.capturing)
+        XCTAssertTrue(CaptureState.isActive)
         controller.cancel()
         XCTAssertFalse(HUD.shared.isPanelVisible)
-        XCTAssertFalse(CompanionModel.shared.capturing)
+        XCTAssertFalse(CaptureState.isActive)
         await gate.open()
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(controller.state, .idle)

@@ -24,6 +24,35 @@ enum SonioxRegion: String, CaseIterable, Sendable {
 }
 
 struct SonioxConfiguration: Sendable {
+    enum AudioFormat: String, Sendable {
+        case float32 = "pcm_f32le"
+        case signed16 = "pcm_s16le"
+
+        var bytesPerSample: Int {
+            switch self {
+            case .float32: MemoryLayout<Float>.size
+            case .signed16: MemoryLayout<Int16>.size
+            }
+        }
+
+        func encode(_ samples: [Float]) -> Data {
+            switch self {
+            case .float32:
+                let bits = samples.map { $0.bitPattern.littleEndian }
+                return bits.withUnsafeBytes { Data($0) }
+            case .signed16:
+                let integers = samples.map { sample -> Int16 in
+                    guard sample.isFinite else { return 0 }
+                    let clipped = min(max(sample, -1), 1)
+                    let scaled = Int((clipped * 32_768).rounded())
+                    return Int16(clamping: scaled).littleEndian
+                }
+                return integers.withUnsafeBytes { Data($0) }
+            }
+        }
+    }
+
+    static let sampleRate = 16_000
     static let model = "stt-rt-v6"
     // Soniox's supported ISO codes; unsupported macOS preferences must not
     // turn an otherwise valid stream into a configuration error.
@@ -44,6 +73,7 @@ struct SonioxConfiguration: Sendable {
     let terms: [String]
     let languageHintsStrict: Bool
     let enableSpeakerDiarization: Bool
+    let audioFormat: AudioFormat
 
     init(
         apiKey: String,
@@ -51,7 +81,8 @@ struct SonioxConfiguration: Sendable {
         languageHints: [String],
         terms: [String],
         enableSpeakerDiarization: Bool = false,
-        languageHintsStrict: Bool? = nil
+        languageHintsStrict: Bool? = nil,
+        audioFormat: AudioFormat = .float32
     ) {
         self.apiKey = apiKey
         self.region = region
@@ -59,14 +90,14 @@ struct SonioxConfiguration: Sendable {
         self.terms = terms
         self.languageHintsStrict = languageHintsStrict ?? !languageHints.isEmpty
         self.enableSpeakerDiarization = enableSpeakerDiarization
+        self.audioFormat = audioFormat
     }
 
     func data() throws -> Data {
         try JSONEncoder().encode(WireConfiguration(
-            apiKey: apiKey,
             model: Self.model,
-            audioFormat: "pcm_f32le",
-            sampleRate: 16_000,
+            audioFormat: audioFormat.rawValue,
+            sampleRate: Self.sampleRate,
             numChannels: 1,
             languageHints: languageHints,
             languageHintsStrict: languageHintsStrict,
@@ -78,7 +109,6 @@ struct SonioxConfiguration: Sendable {
     }
 
     private struct WireConfiguration: Encodable {
-        let apiKey: String
         let model: String
         let audioFormat: String
         let sampleRate: Int
@@ -91,7 +121,6 @@ struct SonioxConfiguration: Sendable {
         let context: Context
 
         enum CodingKeys: String, CodingKey {
-            case apiKey = "api_key"
             case model
             case audioFormat = "audio_format"
             case sampleRate = "sample_rate"
@@ -135,6 +164,8 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
     let errorType: String?
     let errorMessage: String?
     let requestID: String?
+    let processedAudioMS: Int?
+    let finalAudioMS: Int?
 
     private enum CodingKeys: String, CodingKey {
         case tokens
@@ -143,6 +174,8 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
         case errorType = "error_type"
         case errorMessage = "error_message"
         case requestID = "request_id"
+        case processedAudioMS = "total_audio_proc_ms"
+        case finalAudioMS = "final_audio_proc_ms"
     }
 
     init(from decoder: Decoder) throws {
@@ -153,6 +186,8 @@ struct SonioxResponse: Decodable, Equatable, Sendable {
         errorType = try container.decodeIfPresent(String.self, forKey: .errorType)
         errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
         requestID = try container.decodeIfPresent(String.self, forKey: .requestID)
+        processedAudioMS = try container.decodeIfPresent(Int.self, forKey: .processedAudioMS)
+        finalAudioMS = try container.decodeIfPresent(Int.self, forKey: .finalAudioMS)
     }
 }
 
@@ -167,6 +202,11 @@ struct SonioxTranscriptAccumulator: Sendable {
     private var committedText = ""
     private var tentativeText = ""
     private var finalLanguageWeights: [String: Int] = [:]
+
+    var fullyCommittedText: String? {
+        let text = committedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tentativeText.isEmpty && !text.isEmpty ? text : nil
+    }
 
     var detectedLanguage: String? {
         finalLanguageWeights.sorted { lhs, rhs in

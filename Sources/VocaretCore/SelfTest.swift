@@ -107,7 +107,7 @@ public enum SelfTest {
         } catch { fail("[mic-capture] \(error.localizedDescription)") }
     }
 
-    /// Live microphone → in-memory 16 kHz samples → Whisper.
+    /// Live microphone → in-memory 16 kHz samples → selected local recognizer.
     @MainActor
     static func micTest(seconds: Double) async {
         emit("[mic] requesting microphone permission…")
@@ -116,12 +116,14 @@ public enum SelfTest {
             return
         }
         let recorder = MicRecorder()
+        let started = ContinuousClock.now
         do {
             try recorder.startInMemory()
         } catch {
             fail("[mic] startInMemory threw: \(error)")
             return
         }
+        emit("[mic] microphone ready in \(started.duration(to: .now))")
         emit("[mic] recording \(Int(seconds))s while speaking Czech through the speakers…")
         let speaker = speak(czechSample, voice: "Zuzana")
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -307,17 +309,26 @@ public enum SelfTest {
     @MainActor
     static func liveMeetingCaptureTest(seconds: Double) async {
         guard #available(macOS 14.4, *) else { fail("[meeting-live] needs macOS 14.4"); return }
-        let model = SettingsStore.shared.whisperModel
-        let folder = SettingsStore.shared.modelsDir
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml/\(model)/TextDecoder.mlmodelc")
-        guard FileManager.default.fileExists(atPath: folder.path) else {
-            fail("[meeting-live] selected Whisper model is not cached; test will not download it")
+        let settings = SettingsStore.shared
+        let engine = settings.asrEngine == "nemotron" ? "nemotron" : "whisper"
+        let cachedModel: String
+        if engine == "nemotron" {
+            guard NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil else {
+                fail("[meeting-live] select a Nemotron-supported language configuration")
+                return
+            }
+            cachedModel = "nemotron-labs-unified-asr/coreml"
+        } else {
+            cachedModel = "models/argmaxinc/whisperkit-coreml/\(settings.whisperModel)/TextDecoder.mlmodelc"
+        }
+        guard FileManager.default.fileExists(atPath: settings.modelsDir.appendingPathComponent(cachedModel).path) else {
+            fail("[meeting-live] selected local model is not cached; test will not download it")
             return
         }
         emit("[meeting-live] requesting microphone permission…")
         guard await Permissions.requestMicrophone() else { fail("[meeting-live] microphone denied"); return }
-        emit("[meeting-live] preparing cached local model…")
-        await Transcriber.shared.beginMeeting(engine: "whisper")
+        emit("[meeting-live] preparing cached \(engine) model…")
+        await Transcriber.shared.beginMeeting(engine: engine)
         let micURL = scratchURL("selftest-live-mic-\(UUID().uuidString).wav")
         let systemURL = scratchURL("selftest-live-system-\(UUID().uuidString).wav")
         let tap = SystemAudioTap()
@@ -326,7 +337,7 @@ public enum SelfTest {
         let systemCount = SampleCounter()
         var updates = 0
         let session = MeetingTranscriptionSession(decode: { samples, offset in
-            try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: "whisper")
+            try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: engine)
         }, onUpdate: { _ in await MainActor.run { updates += 1 } })
         mic.onSamples = { samples in micCount.append(samples); session.append(samples, speaker: .me) }
         tap.onSamples = { samples in systemCount.append(samples); session.append(samples, speaker: .them) }
@@ -432,6 +443,14 @@ public enum SelfTest {
     /// Global hotkey firing + clipboard-swap ⌘V paste into a real NSTextView.
     @MainActor
     static func keysTest() async {
+        // A synthesized global shortcut also reaches other Vocaret processes.
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.jancuhel.vocaret")
+            .contains(where: { $0.processIdentifier != currentPID }) else {
+            fail("[keys] another Vocaret instance is running; no global key events were posted")
+            return
+        }
+
         emit("[keys] checking Accessibility (auto-paste + synthesized keys need it)…")
         var trusted = Permissions.accessibilityGranted(promptIfNeeded: true)
         if !trusted {
@@ -447,21 +466,19 @@ public enum SelfTest {
         }
         emit("[keys] Accessibility granted")
 
-        // 1. Hotkey: register ⌃⌥Space, synthesize the keystroke, expect the handler.
         let fired = Flag()
-        // Use the configured dictation hotkey (default ⌃⌥D — ⌃⌥Space is macOS
-        // "next input source" on multi-layout Macs and would switch keyboards).
         let keyCode = SettingsStore.shared.dictationKeyCode
         let modifiers = SettingsStore.shared.dictationModifiers
         do {
             try HotkeyManager.shared.register(id: 77, keyCode: keyCode, modifiers: modifiers) { fired.value = true }
+            postKey(keyCode: CGKeyCode(keyCode), flags: HotkeyManager.cgFlags(carbonModifiers: modifiers))
+            try? await Task.sleep(for: .seconds(1))
+            HotkeyManager.shared.unregister(id: 77)
+            check(fired.value, "[keys] \(HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers)) global hotkey handler fired")
         } catch {
             fail("[keys] hotkey registration threw: \(error)")
+            return
         }
-        postKey(keyCode: CGKeyCode(keyCode), flags: HotkeyManager.cgFlags(carbonModifiers: modifiers))
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        HotkeyManager.shared.unregister(id: 77)
-        check(fired.value, "[keys] \(HotkeyManager.describe(keyCode: keyCode, modifiers: modifiers)) global hotkey handler fired")
 
         // 2. Paste into a real text view in our own window.
         //
@@ -546,7 +563,7 @@ public enum SelfTest {
         check(window.isKeyWindow, "[keys] compact recorder preserves the target window's keyboard focus")
         let payload = "Ahoj světe — pasted by Vocaret"
         let outcome = await TextInserter.insert(payload)
-        HUD.shared.hide(immediately: true)
+        HUD.shared.hide()
         check(!HUD.shared.isPanelVisible, "[keys] floater closed immediately after insertion")
         emit("[keys] insert outcome: \(outcome)")
         try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -573,7 +590,7 @@ public enum SelfTest {
         HUD.shared.beginTranscribing(status: "Finalizing…", hint: "Cancel")
         let beforeFallback = textView.string
         let fallback = await TextInserter.insert("Schránka only", targetPID: -1)
-        HUD.shared.hide(immediately: true)
+        HUD.shared.hide()
         check(!HUD.shared.isPanelVisible, "[keys] clipboard-only completion closes immediately")
         if case .targetChanged = fallback {
             check(pasteboard.string(forType: .string) == "Schránka only", "[keys] switched-target transcript remains on clipboard")
@@ -662,17 +679,17 @@ public enum SelfTest {
         let dir = (outputURL?.deletingLastPathComponent() ?? FileManager.default.temporaryDirectory)
         HUD.shared.beginDictation(status: L("Preparing microphone…"), hint: L("Esc cancels"))
         check(HUD.shared.isPanelVisible, "[hud] hotkey immediately shows compact feedback")
-        check(HUD.shared.isCompactRecorder, "[hud] dictation uses the compact recorder")
         var phase = 0.0
-        HUD.shared.beginRecording(status: "Live · Soniox", hint: "Release to insert · ⌃⌥D · Esc cancels") {
+        HUD.shared.beginRecording(status: L("Local transcription"), hint: "Release to insert · ⌃⌥D · Esc cancels") {
             phase += 0.09
             return Float(0.35 + 0.35 * sin(phase)) // breathing 0…0.7
         }
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         check(HUD.shared.model.phase == .recording, "[hud] pill entered recording phase")
-        HUD.shared.updatePartial("Tohle je živý částečný přepis ze Sonioxu")
+        HUD.shared.updatePartial("Zítra máme schůzku v devět hodin ráno.")
         check(!HUD.shared.model.partialText.isEmpty, "[hud] live partial transcript is visible")
         await renderPill(to: dir.appendingPathComponent("hud-recording.png"))
+        await renderPill(to: dir.appendingPathComponent("hud-light.png"), dark: false)
         let longTranscript = String(repeating: "Pokračuji v dlouhém diktování bez teček and keep speaking English ", count: 140)
         HUD.shared.updatePartial(longTranscript + "PRVNÍ ZKUŠEBNÍ KONEC")
         await renderPill(
@@ -687,65 +704,35 @@ public enum SelfTest {
         check(HUD.shared.model.phase == .transcribing, "[hud] pill entered transcribing phase")
         await renderPill(to: dir.appendingPathComponent("hud-transcribing.png"))
         check(HUD.shared.model.insertWithoutFormatting == nil, "[hud] dictation has no formatting step to wait for")
-        HUD.shared.setPointerInside(true)
-        HUD.shared.hide(immediately: true)
-        check(!HUD.shared.isPanelVisible, "[hud] completed dictation closes immediately even while hovered")
+        HUD.shared.hide()
+        check(!HUD.shared.isPanelVisible, "[hud] completed dictation closes immediately")
         check(HUD.shared.model.partialText.isEmpty, "[hud] completion clears transcript")
         check(HUD.shared.model.insertWithoutFormatting == nil, "[hud] completion clears the old formatting action")
         HUD.shared.beginRecording(status: "Next dictation", hint: "Stop", level: { 0 })
         check(HUD.shared.isPanelVisible, "[hud] next dictation reopens floater")
-        HUD.shared.setPointerInside(false)
         HUD.shared.flash("Copied — press ⌘V", seconds: 0.4)
-        try? await Task.sleep(nanoseconds: 700_000_000)
+        try? await Task.sleep(for: .milliseconds(700))
         check(HUD.shared.model.phase == .hidden, "[hud] flash ended the recording status")
-        HUD.shared.setPointerInside(false)
-        await waitForHUDIdleDismissal("[hud] idle panel actually disappeared")
-        HUD.shared.showCompanion()
-        CompanionModel.shared.editingMemory = true
-        HUD.shared.resizeCompanion()
-        try? await Task.sleep(for: .seconds(6.3))
-        check(HUD.shared.isPanelVisible, "[hud] memory editor stays visible beyond idle timeout")
-        CompanionModel.shared.editingMemory = false
-        HUD.shared.resizeCompanion()
-        // Let AppKit finish resizing and deliver any resulting pointer exit.
-        try? await Task.sleep(for: .milliseconds(400))
-        HUD.shared.setPointerInside(true)
-        try? await Task.sleep(for: .seconds(6.3))
-        check(HUD.shared.isPanelVisible, "[hud] hovering prevents auto-hide")
-        HUD.shared.setPointerInside(false)
-        await waitForHUDIdleDismissal("[hud] leaving the idle panel restarts auto-hide")
-        let previousShowHUD = SettingsStore.shared.showHUD
-        HUD.shared.showCompanion()
-        CompanionModel.shared.editingMemory = true
-        SettingsStore.shared.showHUD = false
+        check(!HUD.shared.isPanelVisible, "[hud] completion toast disappeared")
+
+        HUD.shared.beginPreparing(status: "Preparing meeting…", hint: "Esc cancels")
+        HUD.shared.beginRecording(status: "Recording meeting", hint: "Press to finish", level: { 0.2 })
+        HUD.shared.updatePartial("A new meeting caption.")
+        check(HUD.shared.panelSize.width <= RecorderTranscriptPresentation.panelWidth, "[hud] meeting uses the same compact panel")
+        check(HUD.shared.model.partialText == "A new meeting caption.", "[hud] meeting caption stays visible")
         HUD.shared.hide()
-        check(!HUD.shared.isPanelVisible, "[hud] disabling HUD closes even an active memory editor")
-        CompanionModel.shared.editingMemory = false
-        SettingsStore.shared.showHUD = previousShowHUD
-    }
-
-    /// Observe the actual AppKit window rather than racing a single sleep
-    /// against a six-second DispatchQueue timer. Keep a bounded scheduling
-    /// margin and log the measured delay so late dismissal remains visible.
-    @MainActor
-    private static func waitForHUDIdleDismissal(_ message: String) async {
-        let started = ContinuousClock.now
-        while HUD.shared.isPanelVisible, started.duration(to: .now) < .seconds(9) {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        emit("[hud] observed idle dismissal wait: \(started.duration(to: .now))")
-        check(!HUD.shared.isPanelVisible, message)
     }
 
     @MainActor
-    private static func renderPill(to url: URL, expectedTail: String? = nil, followingTranscript: String? = nil) async {
+    private static func renderPill(to url: URL, expectedTail: String? = nil,
+                                   followingTranscript: String? = nil, dark: Bool = true) async {
         let view = NSHostingView(rootView: HUD.shared.makeContentView())
-        let size = NSSize(width: HUD.shared.isCompactRecorder ? 420 : 460,
-            height: max(HUD.shared.isCompactRecorder ? 86 : 200, view.fittingSize.height))
+        let size = NSSize(width: RecorderTranscriptPresentation.panelWidth, height: max(86, view.fittingSize.height))
         view.frame = NSRect(origin: .zero, size: size)
         view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 1).cgColor
+        view.layer?.backgroundColor = NSColor(calibratedWhite: dark ? 0.12 : 0.88, alpha: 1).cgColor
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = view
         window.orderBack(nil)
         view.layoutSubtreeIfNeeded()

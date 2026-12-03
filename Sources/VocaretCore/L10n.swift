@@ -29,6 +29,7 @@ public enum L10n {
     static let cs: [String: String] = [
         "Dictation and meeting audio go to Soniox. Enabled AI formatting and meeting notes send transcript text to OpenAI. Saved history remains on this Mac.": "Zvuk diktování a meetingů jde do Sonioxu. Zapnuté AI formátování a poznámky z meetingů posílají text do OpenAI. Uložená historie zůstává na tomto Macu.",
         "Dictation and meeting audio go to your selected Soniox region. Saved history and local AI notes remain on this Mac.": "Zvuk diktování a meetingů jde do vybraného regionu Sonioxu. Uložená historie a lokální AI poznámky zůstávají na tomto Macu.",
+        "Live local dictation in 25 European languages. Downloads about 600 MB. Unsupported languages and multi-language restrictions use Whisper.": "Živý místní přepis ve 25 evropských jazycích. Jednorázově stáhne přibližně 600 MB. Nepodporované jazyky a omezení na více jazyků používají Whisper.",
         "Listening…": "Poslouchám…",
         "Microphone stopped · Press to insert captured speech": "Mikrofon se zastavil · Stisknutím vložíte zachycený text",
         "Meeting notes model": "Model pro poznámky z meetingu",
@@ -113,7 +114,7 @@ public enum L10n {
         "Time saved": "Ušetřený čas", "Streak": "Série", "day": "den", "days in a row": "dní v řadě",
         "Last 14 days": "Posledních 14 dní", "Peak dictation hours": "Kdy nejvíc diktuješ",
         "No dictated words in this period yet.": "V tomto období zatím nic nadiktováno.", "Nothing yet.": "Zatím nic.",
-        "Recent transcripts": "Poslední přepisy", "See all": "Zobrazit vše", "Copy": "Kopírovat", "Copied": "Zkopírováno",
+        "Recent transcripts": "Poslední přepisy", "See all": "Zobrazit vše", "Copy": "Kopírovat", "Copied": "Zkopírováno", "Copied to clipboard": "Zkopírováno do schránky",
         "Your dictations will appear here.": "Tady se objeví tvoje diktáty.",
         // History
         "Search transcripts": "Hledat v přepisech", "Select a dictation": "Vyber diktát", "Copy last": "Kopírovat poslední",
@@ -208,6 +209,8 @@ public enum L10n {
         "Pause Spotify / Music while recording, resume after": "Pozastavit Spotify / Hudbu při nahrávání, poté obnovit",
         "Keep a history of dictations on this Mac": "Ukládat historii diktátů na tomto Macu",
         "Keep raw meeting audio after transcribing": "Ponechat surový zvuk schůzek po přepisu",
+        "Keep Nemotron ready for one minute between uses": "Držet Nemotron připravený jednu minutu po použití",
+        "Loading local speech model…": "Načítám místní model řeči…",
         "Keep the speech model loaded (faster, ~800 MB RAM)": "Držet model řeči načtený (rychlejší, ~800 MB RAM)",
         "Start Vocaret at login": "Spouštět Vocaret po přihlášení",
         "Appearance": "Vzhled", "Follow System": "Podle systému", "Light": "Světlý", "Dark": "Tmavý",
