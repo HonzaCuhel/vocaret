@@ -319,31 +319,31 @@ public actor Transcriber {
         return try await transcribeFile(decoder, fileURL: fileURL)
     }
 
-    func transcribeMeetingFile(fileURL: URL, engine: String) async throws -> [SpokenSegment] {
+    func transcribeMeetingFile(fileURL: URL, engine: String, startingAt seconds: Double = 0) async throws -> [SpokenSegment] {
         await acquireDecode()
         defer { releaseDecode() }
         try Task.checkCancellation()
         let decoder = try decoder(for: engine)
-        return try await transcribeFile(decoder, fileURL: fileURL)
+        return try await transcribeFile(decoder, fileURL: fileURL, startingAt: seconds)
     }
 
     // MARK: - Chunked / language-aware decoding
 
-    private func transcribeFile(_ decoder: Decoder, fileURL: URL) async throws -> [SpokenSegment] {
-        let reader = try MeetingAudioFileReader(url: fileURL)
+    private func transcribeFile(_ decoder: Decoder, fileURL: URL, startingAt seconds: Double = 0) async throws -> [SpokenSegment] {
+        let reader = try MeetingAudioFileReader(url: fileURL, startingAt: seconds)
         var chunker = StreamingUtteranceChunker()
         var segments: [SpokenSegment] = []
         while let samples = try reader.next() {
             for chunk in chunker.append(samples) {
                 try Task.checkCancellation()
                 segments += try await transcribeChunk(decoder, chunk.samples,
-                    offset: Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
+                    offset: reader.startTime + Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
             }
         }
         for chunk in chunker.finish() {
             try Task.checkCancellation()
             segments += try await transcribeChunk(decoder, chunk.samples,
-                offset: Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
+                offset: reader.startTime + Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
         }
         return segments
     }

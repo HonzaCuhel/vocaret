@@ -220,7 +220,7 @@ struct SonioxTranscriptAccumulator: Sendable {
         return consume(response)
     }
 
-    mutating func consume(_ response: SonioxResponse) -> SonioxTranscriptUpdate {
+    mutating func consume(_ response: SonioxResponse, renderText: Bool = true) -> SonioxTranscriptUpdate {
         var nextTentativeText = ""
         var didFinalize = false
 
@@ -244,9 +244,9 @@ struct SonioxTranscriptAccumulator: Sendable {
 
         tentativeText = nextTentativeText
         return SonioxTranscriptUpdate(
-            visibleText: committedText + tentativeText,
-            finalText: committedText.trimmingCharacters(in: .whitespacesAndNewlines),
-            detectedLanguage: detectedLanguage,
+            visibleText: renderText ? committedText + tentativeText : "",
+            finalText: renderText ? committedText.trimmingCharacters(in: .whitespacesAndNewlines) : "",
+            detectedLanguage: renderText ? detectedLanguage : nil,
             didFinalize: didFinalize
         )
     }

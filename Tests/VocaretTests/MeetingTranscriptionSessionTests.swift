@@ -83,5 +83,26 @@ final class MeetingTranscriptionSessionTests: XCTestCase {
         XCTAssertTrue(result.needsRecovery)
     }
 
+    func testRecoveryAfterConfirmedAudioKeepsSpeakerAttributionAndClock() {
+        let known = SpokenSegment(start: 12, end: 15, text: "Speaker two",
+                                  speaker: .participant(source: .system, id: "2"))
+        var result = MeetingTranscriptionResult(theirs: [known], failedSpeakers: [.them],
+                                                trackOffsets: [.them: 2], recoveryStarts: [.them: 17])
+        XCTAssertTrue(result.recover(.them, from: [SpokenSegment(start: 19, end: 20, text: "After interruption")]))
+        XCTAssertEqual(result.theirs, [
+            known,
+            SpokenSegment(start: 21, end: 22, text: "After interruption"),
+        ])
+    }
+
+    func testConfirmedPrefixSurvivesSilentRecoveryTail() {
+        let known = SpokenSegment(start: 1, end: 2, text: "Known speech")
+        var result = MeetingTranscriptionResult(mine: [known], failedSpeakers: [.me],
+                                                recoveryStarts: [.me: 2])
+        XCTAssertTrue(result.recover(.me, from: []))
+        XCTAssertEqual(result.mine, [known])
+        XCTAssertFalse(result.needsRecovery)
+    }
+
     enum TestError: Error { case failed }
 }

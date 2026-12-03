@@ -5,16 +5,19 @@ struct MeetingTranscriptionResult: Sendable {
     var theirs: [SpokenSegment] = []
     var failedSpeakers: Set<Speaker> = []
     var trackOffsets: [Speaker: Double] = [:]
+    var recoveryStarts: [Speaker: Double] = [:]
 
     @discardableResult
     mutating func recover(_ speaker: Speaker, from segments: [SpokenSegment]) -> Bool {
         let existing = speaker == .me ? mine : theirs
-        guard !segments.isEmpty || existing.isEmpty else { return false }
+        let preservesPrefix = recoveryStarts[speaker] != nil
+        guard preservesPrefix || !segments.isEmpty || existing.isEmpty else { return false }
         let offset = trackOffsets[speaker] ?? 0
         let aligned = segments.map {
             SpokenSegment(start: $0.start + offset, end: $0.end + offset, text: $0.text, speaker: $0.speaker)
         }
-        if speaker == .me { mine = aligned } else { theirs = aligned }
+        let recovered = preservesPrefix ? existing + aligned : aligned
+        if speaker == .me { mine = recovered } else { theirs = recovered }
         failedSpeakers.remove(speaker)
         return true
     }
@@ -127,15 +130,18 @@ final class MeetingTranscriptionSession: MeetingSession {
                 }
             }
             if !Task.isCancelled {
-                for speaker in [Speaker.me, .them] {
-                    for chunk in chunkers[speaker, default: .init()].finish() {
-                        await Self.decode(chunk, speaker: speaker, offset: offsets[speaker] ?? 0,
-                                          result: &result, using: decode, onUpdate: onUpdate)
-                    }
-                }
                 if buffer.hasOverflowed {
+                    // The last queued packet may stop mid-word. Read that
+                    // unfinished utterance from disk after the last good chunk.
                     result.failedSpeakers.formUnion([.me, .them])
                     await onUpdate(result)
+                } else {
+                    for speaker in [Speaker.me, .them] {
+                        for chunk in chunkers[speaker, default: .init()].finish() {
+                            await Self.decode(chunk, speaker: speaker, offset: offsets[speaker] ?? 0,
+                                              result: &result, using: decode, onUpdate: onUpdate)
+                        }
+                    }
                 }
             }
             await release()
@@ -153,6 +159,7 @@ final class MeetingTranscriptionSession: MeetingSession {
             let segments = try await decode(chunk.samples, offset + Double(chunk.startSample) / 16_000)
             guard !Task.isCancelled else { return }
             if speaker == .me { result.mine += segments } else { result.theirs += segments }
+            result.recoveryStarts[speaker] = Double(chunk.startSample + chunk.samples.count) / 16_000
             if !segments.isEmpty { await onUpdate(result) }
         } catch {
             guard !Task.isCancelled else { return }

@@ -113,6 +113,15 @@ public actor LLMCleaner {
         terminateServerNow()
     }
 
+    /// Long recordings do not need to keep the local notes/dictation model
+    /// resident. A server working on an existing request can finish normally.
+    func releaseIdleServerForMeeting() {
+        guard inFlightRequests == 0, processBox.hasTarget, !processBox.isAdopted else { return }
+        idleShutdownTask?.cancel()
+        idleShutdownTask = nil
+        terminateOwnedServer()
+    }
+
     private static var pidFile: URL {
         SettingsStore.shared.appSupportDir.appendingPathComponent("llama-server.pid")
     }
@@ -296,7 +305,6 @@ public actor LLMCleaner {
     private var inFlightRequests = 0
 
     private func chat(system: String, user: String, maxTokens: Int, timeout: TimeInterval = 900) async throws -> ChatOutput {
-        try await ensureServerRunning()
         // Re-arm the idle timer on EVERY exit (success, HTTP error, timeout) once
         // the last concurrent request finishes — otherwise a failed request
         // could leave the 2.5 GB server resident forever.
@@ -305,6 +313,7 @@ public actor LLMCleaner {
             inFlightRequests -= 1
             if inFlightRequests == 0 { scheduleIdleShutdown() }
         }
+        try await ensureServerRunning()
 
         let port = SettingsStore.shared.llmPort
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)

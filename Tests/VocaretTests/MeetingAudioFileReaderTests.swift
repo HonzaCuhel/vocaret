@@ -21,6 +21,17 @@ final class MeetingAudioFileReaderTests: XCTestCase {
         XCTAssertNil(try reader.next())
     }
 
+    func testSeeksToUncoveredSuffixAndKeepsNativeTime() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try writeFixture(url, seconds: 4, sampleRate: 48_000, channels: 2)
+        let reader = try MeetingAudioFileReader(url: url, startingAt: 2.375)
+        var total = 0
+        while let samples = try reader.next() { total += samples.count }
+        XCTAssertEqual(reader.startTime, 2.375)
+        XCTAssertEqual(total, 26_000)
+    }
+
     func testShortFinalBlockIsNotLost() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         defer { try? FileManager.default.removeItem(at: url) }

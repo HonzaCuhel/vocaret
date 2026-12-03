@@ -6,6 +6,7 @@ protocol DiarizedTranscriptionSession: Sendable {
     func append(_ samples: [Float]) async throws
     func finish() async throws -> String
     func finalizedDiarizedSegments() async -> [SonioxDiarizedSegment]
+    func recoveryStart() async -> Double?
     func cancel() async
 }
 
@@ -20,8 +21,14 @@ final class SonioxMeetingSession: MeetingSession {
 
     convenience init(configuration: SonioxConfiguration,
                      onUpdate: @escaping @Sendable (MeetingTranscriptionResult) async -> Void) {
-        self.init(microphone: SonioxTranscriber(configuration: configuration),
-                  system: SonioxTranscriber(configuration: configuration), onUpdate: onUpdate)
+        self.init(microphone: Self.makeStream(configuration: configuration),
+                  system: Self.makeStream(configuration: configuration), onUpdate: onUpdate)
+    }
+
+    static func makeStream(configuration: SonioxConfiguration,
+                           transport: any SonioxTransport = URLSessionSonioxTransport()) -> SonioxTranscriber {
+        SonioxTranscriber(configuration: configuration, transport: transport, endStreamOnFinish: true,
+                          diarizationPublishInterval: .milliseconds(250))
     }
 
     init(microphone: any DiarizedTranscriptionSession, system: any DiarizedTranscriptionSession,
@@ -54,7 +61,8 @@ final class SonioxMeetingSession: MeetingSession {
                 } catch {
                     guard !Task.isCancelled else { break }
                     failed.insert(packet.speaker)
-                    await state.update(await stream.finalizedDiarizedSegments(), track: packet.speaker)
+                    await state.seal(await stream.finalizedDiarizedSegments(), track: packet.speaker,
+                                     recoveryStart: await stream.recoveryStart())
                     await state.fail(packet.speaker)
                     await stream.cancel()
                     Log.warn("Soniox meeting track interrupted; WAV retained for local recovery")
@@ -73,7 +81,8 @@ final class SonioxMeetingSession: MeetingSession {
                     await state.fail(track)
                     await stream.cancel()
                 }
-                await state.update(await stream.finalizedDiarizedSegments(), track: track)
+                await state.seal(await stream.finalizedDiarizedSegments(), track: track,
+                                 recoveryStart: await stream.recoveryStart())
             }
             if buffer.hasOverflowed {
                 await state.fail(.me)
@@ -118,6 +127,15 @@ private actor SonioxMeetingState {
         }
         if track == .me { result.mine = aligned } else { result.theirs = aligned }
         await onUpdate(result)
+    }
+
+    func seal(_ segments: [SonioxDiarizedSegment], track: Speaker, recoveryStart: Double?) async {
+        // A checkpoint is usable only when it covers the complete committed
+        // transcript on this track. Otherwise replay from the beginning.
+        if let recoveryStart, recoveryStart > 0, segments.allSatisfy({ $0.end <= recoveryStart }) {
+            result.recoveryStarts[track] = recoveryStart
+        }
+        await update(segments, track: track)
     }
 
     func fail(_ track: Speaker) async {
