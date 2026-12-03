@@ -7,15 +7,15 @@
 
 :root {
   color-scheme: light;
-  --paper: #f9f6f1;
-  --wash: #f0e9f7;
+  --paper: #f7faf8;
+  --wash: #eaf3ed;
   --ink: #211a2b;
-  --secondary: #5a5065;
-  --line: #d7cddf;
+  --secondary: #514b5d;
+  --line: #cddbd3;
   --accent: #5d33ae;
   --accent-hover: #49258e;
   --on-accent: #fbf7ff;
-  --video: #211b37;
+  --video: #1e2431;
   --code: #271d35;
   --measure: 76rem;
   --gutter: clamp(1.25rem, 4vw, 4rem);
@@ -33,7 +33,7 @@ body {
   line-height: 1.6;
 }
 
-::selection { color: var(--ink); background: #e5d2fa; }
+::selection { color: var(--ink); background: #d9efdf; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 a { color: var(--accent); text-underline-offset: .16em; }
 figure, h1, h2, h3, p { margin: 0; }
@@ -195,7 +195,7 @@ h1, .install h2 {
   border-inline-start: .43rem solid currentColor;
 }
 .chapters span { margin-inline-start: auto; color: var(--secondary); font-variant-numeric: tabular-nums; }
-.chapters a[aria-current], .chapters a:hover { color: var(--accent-hover); background: var(--wash); border-color: #c3addb; }
+.chapters a[aria-current], .chapters a:hover { color: var(--accent-hover); background: var(--wash); border-color: #aabfb2; }
 .demo figcaption { margin-top: .65rem; color: var(--secondary); font-size: .84rem; }
 
 .workflows {
@@ -243,7 +243,7 @@ kbd {
   gap: clamp(1.75rem, 4vw, 5rem);
   margin-top: clamp(2rem, 4vw, 3.5rem);
 }
-.install-grid article { min-width: 0; padding-top: 1.2rem; border-top: 1px solid #cdbfdb; }
+.install-grid article { min-width: 0; padding-top: 1.2rem; border-top: 1px solid #bdcfc4; }
 .install-grid .button, .install-note { margin-top: .9rem; }
 .install-note { font-size: .9rem; }
 .command {

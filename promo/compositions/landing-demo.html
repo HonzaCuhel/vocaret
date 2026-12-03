@@ -13,12 +13,12 @@
       font-display: block;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #161329; color: #f4f0fc; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { margin: 0; background: #17222b; color: #f4f0fc; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
     #landing-demo { position: relative; width: 1280px; height: 720px; overflow: hidden; }
     .clip { position: absolute; inset: 0; }
     .background {
-      background-color: #211b37;
-      background-image: radial-gradient(ellipse at 50% 66%, #423266, transparent 74%);
+      background-color: #192630;
+      background-image: radial-gradient(ellipse at 68% 62%, #31494d, transparent 66%), radial-gradient(ellipse at 4% 62%, #3f3157, transparent 68%);
     }
     .scene { display: flex; flex-direction: column; gap: 16px; padding: 116px 108px 92px; }
     .running {
@@ -62,8 +62,9 @@
       align-self: center;
       width: 720px;
       position: relative;
-      background: #201a2d;
-      border: 2px solid #726487;
+      background: rgb(30 34 45 / 89%);
+      backdrop-filter: blur(16px);
+      border: 2px solid rgb(204 230 221 / 43%);
       border-radius: 28px;
       padding: 21px 30px;
       display: flex;
@@ -71,15 +72,25 @@
       gap: 12px;
       box-shadow: 0 18px 44px rgb(15 11 24 / 46%);
     }
-    .recorder-meta { display: flex; align-items: center; gap: 10px; color: #f7f0ff; font-size: 22px; font-weight: 650; }
+    .recorder-meta { display: flex; align-items: center; gap: 15px; color: #f7f0ff; font-size: 22px; font-weight: 650; }
     .recording { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 50%; background: #ff7487; }
-    .wave { margin-left: auto; display: flex; align-items: center; gap: 7px; }
-    .wave i { display: block; border-radius: 5px; background: #d5b9ff; width: 7px; }
+    .wave { display: flex; align-items: center; gap: 7px; }
+    .wave i { display: block; border-radius: 5px; background: #9de9c2; width: 7px; }
     .wave i:nth-child(1) { height: 10px; }
     .wave i:nth-child(2) { height: 21px; }
     .wave i:nth-child(3) { height: 30px; }
     .wave i:nth-child(4) { height: 18px; }
     .wave i:nth-child(5) { height: 12px; }
+    .stop {
+      display: grid;
+      place-items: center;
+      width: 37px;
+      height: 37px;
+      margin-left: auto;
+      border-radius: 11px;
+      background: #ccb6f4;
+    }
+    .stop::before { content: ""; width: 13px; height: 13px; border-radius: 2px; background: #3d285a; }
     .current { margin: 0; color: #ede6f7; font-size: 25px; line-height: 1.2; }
     #inserted { display: none; }
     #insert-action, #spoken-first, #spoken-last { visibility: hidden; opacity: 0; }
@@ -129,7 +140,7 @@
         </div>
       </div>
       <div class="recorder" id="recorder">
-        <div class="recorder-meta"><span class="recording"></span>Listening<span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div>
+        <div class="recorder-meta"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Listening<span class="stop" aria-hidden="true"></span></div>
         <p class="current"><span id="spoken-first">I’ll send the updated</span><span id="spoken-last"> brief tomorrow.</span></p>
       </div>
       <div class="gesture">
