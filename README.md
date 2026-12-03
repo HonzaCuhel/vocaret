@@ -34,7 +34,9 @@ The script installs and launches `~/Applications/Vocaret.app`. To update a sourc
 | Record a meeting | Press `⌃⌥M` to start or stop. |
 | Cancel a dictation | Press `Esc`. |
 
-Change the shortcuts in **Settings → Shortcuts**. Open the menu bar app to see your dictation history, meetings, speaking metrics, and Coach.
+Change the shortcuts in **Settings → Dictation** or **Meetings**. Changes apply immediately. Open Vocaret from the menu bar for history, meetings, and Coach tips in the app’s language.
+
+![Vocaret’s floating recorder showing a Czech live caption, with Cancel and Stop controls](assets/floating-recorder.png)
 
 - **Dictation.** The floating bar shows live words and microphone activity. Allow **Microphone** to record and **Accessibility** to insert text. Without Accessibility, copy the result from the clipboard.
 - **Meetings.** Allow **System Audio Recording** to capture the call alongside your microphone. Local transcripts distinguish **Me** and **Them**. Soniox can label individual speakers within a track. Tell everyone before recording and use headphones to reduce echo.
@@ -52,6 +54,15 @@ The first local use downloads and prepares a model. Keeping Nemotron ready leave
 
 Local meetings decode passages as they become available and keep recovery audio on disk. The final wait includes any outstanding speech processing and optional AI notes. Turning meeting notes off avoids loading a separate local notes model. More detail on data flow and how to keep or delete audio is in [Privacy](PRIVACY.md).
 
+**60-minute replays on an M3 Pro with 18 GB RAM**
+
+| Replay | Result |
+| --- | --- |
+| Local Nemotron from a single WAV | **240/240** synthetic phrases detected, **625 MiB** peak process RSS, **168 s** decoding plus **137 s** cold model load |
+| Simulated Soniox responses, two tracks | **28,800/28,800** tokens preserved, correct 60-minute timestamps, **107 MiB** highest sampled process RSS |
+
+The local fixture repeats about 5.5 seconds of speech every 15 seconds. The cloud fixture uses a simulated transport. Neither replay measures a live call or AI notes. [Reproduce the local run](scripts/benchmark_meeting.sh).
+
 ## Development
 
 ```sh
@@ -62,7 +73,7 @@ swift test
 .build/release/Vocaret --render-meetings /tmp/meeting-ui
 ```
 
-Build a release executable with `swift build -c release` before rendering the UI. To verify permissions and real input on a Mac with Vocaret installed, use the [runtime checks](AGENTS.md#build-test-and-development-commands).
+Build a release executable with `swift build -c release` before rendering the UI. To refresh the recorder image, run `swift run Vocaret --selftest hud --out /tmp/vocaret-hud.log` and copy `/tmp/hud-recording.png` to `assets/floating-recorder.png`. To verify permissions and real input on a Mac with Vocaret installed, use the [runtime checks](AGENTS.md#build-test-and-development-commands).
 
 Optional local meeting notes use the Qwen model installed by `./scripts/setup_llm.sh`. GPT-5 nano sends transcript text to OpenAI when selected. Dictation inserts the recognized words immediately after recognition without a separate AI formatting request.
 
