@@ -14,15 +14,16 @@
   <img src="https://img.shields.io/badge/macOS-14.4%2B-black" alt="macOS 14.4+">
   <img src="https://img.shields.io/badge/Apple%20Silicon-required-black" alt="Apple Silicon required">
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/version-0.2.0-orange" alt="v0.2.0">
+  <img src="https://img.shields.io/badge/DMG-v0.2.2-orange" alt="Prebuilt DMG v0.2.2">
 </p>
 
 <p align="center">
   <a href="https://honzacuhel.github.io/vocaret/"><strong>Project website · Installation &amp; usage guide →</strong></a>
 </p>
 
-> **Status: v0.2.2.** An early Apple Silicon release, tested on one Mac. Read
-> [the current limitations](#limitations) before installing.
+> **Apple Silicon preview.** The current source includes live dictation with
+> Nemotron and Soniox, meeting improvements, and a simpler recorder. The latest
+> prebuilt DMG is v0.2.2. Read [the current limitations](#limitations) before installing.
 
 
 ## What it does
@@ -63,7 +64,7 @@ source; they do not identify real names or track voices between meetings.
 
 ## Install
 
-The source includes meeting improvements newer than the published 0.2.2 download below.
+Build from source for the current features. The published v0.2.2 DMG is an earlier preview.
 
 Download the [Vocaret 0.2.2 Apple Silicon DMG](https://github.com/HonzaCuhel/vocaret/releases/download/v0.2.2/Vocaret-0.2.2-macOS-arm64.dmg)
 from the [release page](https://github.com/HonzaCuhel/vocaret/releases/tag/v0.2.2).

@@ -24,7 +24,7 @@
   const examples = {
     dictate: [
       "Dictation",
-      "Capture the idea\nwhile it’s fresh.",
+      "I’ll send the updated\nreport tomorrow.",
       "Hold ⌃⌥D · speak · release",
       0,
     ],
@@ -34,10 +34,10 @@
       "Mic + system audio · on your Mac",
       1,
     ],
-    remember: [
-      "Remember",
-      "Keep this thought.\nMake it your own.",
-      "Edit the local draft · save explicitly",
+    local: [
+      "Local dictation",
+      "Zítra máme schůzku\nv devět hodin ráno.",
+      "Nemotron · on your Mac",
       2,
     ],
   };
@@ -45,7 +45,9 @@
     button.addEventListener("click", () => {
       const example = examples[button.dataset.mode];
       document.querySelector("[data-widget-state]").textContent = example[0];
-      document.querySelector("[data-widget-copy]").textContent = example[1];
+      const copy = document.querySelector("[data-widget-copy]");
+      copy.textContent = example[1];
+      copy.lang = button.dataset.mode === "local" ? "cs" : "en";
       document.querySelector("[data-widget-detail]").textContent = example[2];
       document
         .querySelectorAll("[data-mode]")
