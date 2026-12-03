@@ -76,6 +76,8 @@ struct RecorderTranscriptView: View {
 }
 
 private struct RecorderTranscriptTextView: NSViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+
     let text: String
     let revisedCharacters: Int
 
@@ -105,7 +107,10 @@ private struct RecorderTranscriptTextView: NSViewRepresentable {
         if revisedCharacters > 0 {
             let suffix = String(text.suffix(revisedCharacters))
             let length = suffix.utf16.count
-            result.addAttribute(.foregroundColor, value: NSColor.labelColor.withAlphaComponent(0.85),
+            let revisedColor = colorScheme == .dark
+                ? NSColor(srgbRed: 0.88, green: 0.88, blue: 0.92, alpha: 1)
+                : NSColor(srgbRed: 0.18, green: 0.17, blue: 0.23, alpha: 1)
+            result.addAttribute(.foregroundColor, value: revisedColor,
                 range: NSRange(location: result.length - length, length: length))
         }
         view.textStorage?.setAttributedString(result)

@@ -34,7 +34,7 @@ if [[ "${JUSTSAYIT_ADHOC:-0}" == "1" ]]; then
     IDENTITY=""
 else
     IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
-        | grep -m1 -oE '"Apple Development: [^"]+"' | tr -d '"' || true)}"
+        | awk '/"Apple Development: / && !found { print $2; found = 1 }' || true)}"
 fi
 # NOTE ON PERMISSIONS AND SIGNING
 #
