@@ -21,7 +21,7 @@
   --stage: #171922;
   --stage-text: #f8f6fc;
   --stage-muted: #c1bdcc;
-  --frame: 77rem;
+  --frame: 1232px;
   --gutter: clamp(1rem, 5.4vw, 5rem);
   --edge: clamp(.55rem, 2.7vw, 2.5rem);
   --display: Manrope, -apple-system, BlinkMacSystemFont, sans-serif;
@@ -121,8 +121,9 @@ a { color: var(--accent); text-underline-offset: .17em; }
   isolation: isolate;
   display: grid;
   align-items: end;
+  width: min(var(--frame), calc(100% - 2 * var(--edge)));
   min-height: clamp(36rem, 83svh, 48rem);
-  margin: clamp(.55rem, 1.5vw, 1.4rem) var(--edge) 0;
+  margin: clamp(.55rem, 1.5vw, 1.4rem) auto 0;
   overflow: hidden;
   border-radius: clamp(1rem, 3vw, 2.3rem);
   background: #232a34;
