@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Vocaret Meetings",
+  "version": "0.1.0",
+  "description": "Record a selected meeting tab, identify speakers and create optional GPT-5 nano meeting notes.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "tabCapture", "offscreen", "storage"],
+  "host_permissions": ["https://api.openai.com/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Vocaret Meetings" },
+  "options_page": "settings.html",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src https://api.openai.com wss://stt-rt.soniox.com wss://stt-rt.eu.soniox.com"
+  }
+}
