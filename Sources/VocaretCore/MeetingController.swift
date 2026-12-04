@@ -389,6 +389,7 @@ public final class MeetingController {
                 let notes = await MeetingNotesGenerator.shared.generate(
                     markdownTranscript: rawTranscript, provider: options.notesProvider, apiKey: key
                 )
+                if options.notesProvider == .local { await LLMCleaner.shared.finishMeetingNotes() }
                 guard generation == owner, !Task.isCancelled else { return }
                 if let structured = notes.markdown {
                     body = (notes.isComplete ? "" : "> ⚠️ AI notes are incomplete. Consult the full transcript below.\n\n")

@@ -59,6 +59,12 @@ struct MeetingNotesGenerator: Sendable {
 
     static let shared = MeetingNotesGenerator()
 
+    // A local map request handles about 5 KiB of actual speech per slice. The
+    // separate, smaller rewrite threshold keeps the small-model output bounded.
+    static let localTranscriptBytes = 5_500
+    private static let localRewriteBytes = 2_500
+    private static let localMergeBytes = 7_000
+
     private let transport: any OpenAIResponsesTransport
     private let endpoint: URL
     private let localCompletion: LocalCompletion
@@ -100,21 +106,24 @@ struct MeetingNotesGenerator: Sendable {
                 throw MeetingNotesFailure.requestLimit
             }
             let deadline = ContinuousClock().now.advanced(by: .seconds(limits.overallTimeout))
+            let isLocal = provider == .local
+            let partBytes = isLocal ? min(limits.transcriptBytes, Self.localTranscriptBytes) : limits.transcriptBytes
+            let mergeBytes = isLocal ? min(limits.mergeBytes, Self.localMergeBytes) : limits.mergeBytes
             // Reject over-limit input before allocating chunks or making paid
             // requests. Repeated continuation labels count against the cap too.
-            let (maximumBytes, overflow) = limits.transcriptBytes.multipliedReportingOverflow(by: limits.maximumParts)
+            let (maximumBytes, overflow) = partBytes.multipliedReportingOverflow(by: limits.maximumParts)
             guard !overflow, transcript.utf8.count <= maximumBytes else {
                 throw MeetingNotesFailure.transcriptTooLarge
             }
             let parts = try Self.transcriptParts(
-                transcript, maxBytes: limits.transcriptBytes, maximumParts: limits.maximumParts
+                transcript, maxBytes: partBytes, maximumParts: limits.maximumParts
             )
             totalParts = parts.count
-            if parts.count == 1 {
+            if parts.count == 1, !isLocal || transcript.utf8.count <= Self.localRewriteBytes {
                 let text = try await complete(
                     system: LLMPrompts.meetingSystem,
                     input: LLMPrompts.meetingUser(transcript: parts[0]),
-                    provider: provider, apiKey: key, maxTokens: 8_192,
+                    provider: provider, apiKey: key, maxTokens: isLocal ? 2_048 : 8_192,
                     requestCount: &requestCount, deadline: deadline
                 )
                 return MeetingNotesResult(markdown: text, failure: nil, completedParts: 1, totalParts: 1)
@@ -124,7 +133,7 @@ struct MeetingNotesGenerator: Sendable {
                 let notes = try await complete(
                     system: LLMPrompts.meetingPartSystem,
                     input: LLMPrompts.meetingPartUser(part: index + 1, of: parts.count, transcript: part),
-                    provider: provider, apiKey: key, maxTokens: 2_048,
+                    provider: provider, apiKey: key, maxTokens: isLocal ? 1_024 : 2_048,
                     requestCount: &requestCount, deadline: deadline
                 )
                 partials.append(notes)
@@ -136,17 +145,19 @@ struct MeetingNotesGenerator: Sendable {
             // succeeded, so any failure can return all already processed parts.
             var level = partials
             while level.count > 1 {
-                let groups = try mergeGroups(level)
+                let groups = try mergeGroups(level, maxBytes: mergeBytes)
                 guard groups.count < level.count else { throw MeetingNotesFailure.reductionLimit }
                 var next: [String] = []
                 for group in groups {
                     if group.count == 1 {
                         next.append(group[0])
                     } else {
+                        let isFinal = groups.count == 1
+                        let maxTokens = isLocal ? (isFinal ? 2_048 : 1_280) : (isFinal ? 4_096 : 2_048)
                         let notes = try await complete(
                             system: LLMPrompts.meetingMergeSystem,
                             input: LLMPrompts.meetingMergeUser(partials: group),
-                            provider: provider, apiKey: key, maxTokens: groups.count == 1 ? 4_096 : 2_048,
+                            provider: provider, apiKey: key, maxTokens: maxTokens,
                             requestCount: &requestCount, deadline: deadline
                         )
                         next.append(notes)
@@ -232,15 +243,15 @@ struct MeetingNotesGenerator: Sendable {
         return result
     }
 
-    private func mergeGroups(_ notes: [String]) throws -> [[String]] {
+    private func mergeGroups(_ notes: [String], maxBytes: Int) throws -> [[String]] {
         var groups: [[String]] = []
         var current: [String] = []
         for note in notes {
-            guard LLMPrompts.meetingMergeUser(partials: [note]).utf8.count <= limits.mergeBytes else {
+            guard LLMPrompts.meetingMergeUser(partials: [note]).utf8.count <= maxBytes else {
                 throw MeetingNotesFailure.reductionLimit
             }
             let candidate = current + [note]
-            if !current.isEmpty, LLMPrompts.meetingMergeUser(partials: candidate).utf8.count > limits.mergeBytes {
+            if !current.isEmpty, LLMPrompts.meetingMergeUser(partials: candidate).utf8.count > maxBytes {
                 groups.append(current)
                 current = [note]
             } else {
@@ -270,12 +281,18 @@ struct MeetingNotesGenerator: Sendable {
         let output: String
         switch provider {
         case .local:
-            output = try await localCompletion(system, input, maxTokens, timeout)
+            output = try await Self.withDeadline(timeout) {
+                try await localCompletion(system, input, maxTokens, timeout)
+            }
         case .gpt5Nano:
             let request = try makeRequest(
                 system: system, input: input, apiKey: apiKey, maxTokens: maxTokens, timeout: timeout
             )
-            output = try await cloudCompletion(request, timeout: timeout)
+            output = try await Self.withDeadline(timeout) {
+                let (data, response) = try await transport.data(for: request)
+                guard (200..<300).contains(response.statusCode) else { throw MeetingNotesFailure.unavailable }
+                return try OpenAIDictationCleaner.outputText(from: data)
+            }
         }
         try Task.checkCancellation()
         guard ContinuousClock().now < deadline else { throw MeetingNotesFailure.timedOut }
@@ -284,16 +301,14 @@ struct MeetingNotesGenerator: Sendable {
         return text
     }
 
-    private func cloudCompletion(_ request: URLRequest, timeout: TimeInterval) async throws -> String {
-        // URLRequest's timeout measures inactivity. A server emitting occasional
-        // bytes must still respect the total deadline. Cancelling URLSession's
-        // async data task also stops the in-flight request when the timer wins.
+    private static func withDeadline(
+        _ timeout: TimeInterval,
+        operation: @escaping @Sendable () async throws -> String
+    ) async throws -> String {
+        // Request timeouts only bound inactivity. This deadline also covers
+        // local model startup and a continuously active provider connection.
         try await withThrowingTaskGroup(of: String.self) { group in
-            group.addTask {
-                let (data, response) = try await transport.data(for: request)
-                guard (200..<300).contains(response.statusCode) else { throw MeetingNotesFailure.unavailable }
-                return try OpenAIDictationCleaner.outputText(from: data)
-            }
+            group.addTask(operation: operation)
             group.addTask {
                 try await Task.sleep(for: .seconds(timeout))
                 throw MeetingNotesFailure.timedOut

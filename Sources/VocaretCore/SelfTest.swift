@@ -224,6 +224,8 @@ public enum SelfTest {
         **Them [00:00:08]:** OK, I can finish the data section by Thursday.
         **Me [00:00:14]:** Super, já udělám úvod a závěr.
         """
+        // Match the app's capture lifecycle: give notes a fresh, smaller server.
+        await LLMCleaner.shared.releaseIdleServerForMeeting()
         let structured = await LLMCleaner.shared.structureMeeting(markdownTranscript: transcript) ?? ""
         emit("[llm] STRUCTURED MEETING:\n\(structured)")
         check(structured.contains("## Summary") || structured.contains("## Shrnutí") || structured.contains("Summary"), "[llm] meeting output has a summary section")
@@ -237,14 +239,15 @@ public enum SelfTest {
                 ? "**Me [00:\(t)]:** Bod \(i): probíráme rozpočet na příští kvartál a potřebujeme schválit navýšení o deset procent, protože náklady na infrastrukturu rostou rychleji, než jsme čekali.\n\n"
                 : "**Them [00:\(t)]:** Point \(i): I agree in principle, but finance needs a written justification by next Wednesday, and someone has to update the forecast spreadsheet before the board call.\n\n"
         }
-        let sliceCount = LLMCleaner.slices(long, maxTokens: LLMCleaner.maxTranscriptTokensPerRequest).count
-        emit("[llm] long transcript ~\(LLMCleaner.estimatedTokens(long)) est. tokens → \(sliceCount) slice(s)")
         let started2 = Date()
-        let longNotes = await LLMCleaner.shared.structureMeeting(markdownTranscript: long) ?? ""
+        let result = await MeetingNotesGenerator.shared.generate(markdownTranscript: long, provider: .local)
+        await LLMCleaner.shared.finishMeetingNotes()
+        let longNotes = result.markdown ?? ""
+        emit("[llm] \(long.utf8.count) transcript bytes · \(result.completedParts)/\(result.totalParts) parts completed")
         emit("[llm] long-meeting structuring took \(String(format: "%.1f", Date().timeIntervalSince(started2)))s:\n\(longNotes.prefix(1200))")
-        check(sliceCount >= 2, "[llm] long transcript was sliced")
-        check(!longNotes.isEmpty && longNotes.contains("Summary"), "[llm] long-meeting notes produced with a summary")
-        check(!longNotes.contains("context limit reached"), "[llm] long-meeting notes not truncated")
+        check(result.totalParts >= 2, "[llm] long transcript was sliced")
+        check(result.isComplete && longNotes.contains("Summary"), "[llm] all parts merged into complete notes with a summary")
+
     }
 
     /// Real local inference with synthetic audio streamed at capture cadence.
