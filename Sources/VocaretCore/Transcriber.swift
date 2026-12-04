@@ -167,7 +167,7 @@ public actor Transcriber {
         defer { releaseDecode() }
         try Task.checkCancellation()
         let decoder = try decoder(for: engine)
-        return try await transcribeChunk(decoder, samples, offset: offset)
+        return try await transcribeMeetingWindow(decoder, samples, offset: offset)
     }
 
     public func unload() async { await unload(keepingNemotron: false) }
@@ -343,15 +343,30 @@ public actor Transcriber {
         while let samples = try reader.next() {
             for chunk in chunker.append(samples) {
                 try Task.checkCancellation()
-                segments += try await transcribeChunk(decoder, chunk.samples,
+                segments += try await transcribeMeetingWindow(decoder, chunk.samples,
                     offset: reader.startTime + Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
             }
         }
         for chunk in chunker.finish() {
             try Task.checkCancellation()
-            segments += try await transcribeChunk(decoder, chunk.samples,
+            segments += try await transcribeMeetingWindow(decoder, chunk.samples,
                 offset: reader.startTime + Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
         }
+        return segments
+    }
+
+    private func transcribeMeetingWindow(
+        _ decoder: Decoder, _ samples: [Float], offset: Double
+    ) async throws -> [SpokenSegment] {
+        var segments = try await transcribeChunk(decoder, samples, offset: offset)
+        guard case .nemotron(let hint) = decoder, segments.isEmpty else { return segments }
+
+        for range in MeetingChunkRetry.ranges(in: samples) {
+            try Task.checkCancellation()
+            let start = offset + Double(range.lowerBound) / MicRecorder.transcriptionSampleRate
+            segments += try await transcribeChunk(decoder, Array(samples[range]), offset: start)
+        }
+        if !segments.isEmpty, hint != .auto { _lastLanguage = hint.rawValue }
         return segments
     }
 
