@@ -1,5 +1,6 @@
 const productDemo = document.querySelector("[data-product-demo]");
 const tabs = Array.from(productDemo.querySelectorAll('[role="tab"]'));
+const sceneCopies = Array.from(productDemo.querySelectorAll("[data-scene-copy]"));
 const scenes = tabs.map((tab) => {
   const panel = document.getElementById(tab.getAttribute("aria-controls"));
   return {
@@ -67,7 +68,7 @@ function start() {
   frame = window.requestAnimationFrame(tick);
 }
 
-function showScene(index) {
+function showScene(index, autoplay = true) {
   window.cancelAnimationFrame(frame);
   playing = false;
   activeIndex = index;
@@ -75,23 +76,50 @@ function showScene(index) {
   scenes.forEach(({ panel }, sceneIndex) => {
     const isActive = sceneIndex === index;
     panel.hidden = !isActive;
+    sceneCopies[sceneIndex].hidden = !isActive;
     tabs[sceneIndex].setAttribute("aria-selected", String(isActive));
     tabs[sceneIndex].tabIndex = isActive ? 0 : -1;
   });
   const scene = scenes[index];
   scene.panel.dataset.enhanced = "";
   timeline.max = scene.duration;
-  paint(motion.matches ? scene.duration : 0);
-  if (motion.matches) updatePlayLabel();
-  else start();
+  paint(motion.matches || !autoplay ? scene.duration : 0);
+  if (!motion.matches && autoplay) start();
+  else updatePlayLabel();
 }
 
 productDemo.querySelector(".stage-tabs").hidden = false;
 productDemo.querySelector(".stage-controls").hidden = false;
-showScene(activeIndex);
+showScene(activeIndex, false);
+
+let demoObserver;
+if ("IntersectionObserver" in window) {
+  demoObserver = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    demoObserver.disconnect();
+    showScene(activeIndex);
+  }, { threshold: .22 });
+  demoObserver.observe(productDemo.querySelector(".stage-surface"));
+}
+
+for (const link of document.querySelectorAll("[data-open-scene]")) {
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const index = Number(link.dataset.openScene);
+    demoObserver?.disconnect();
+    showScene(index);
+    if (location.hash !== link.hash) history.pushState(null, "", link.hash);
+    productDemo.scrollIntoView({ block: "start" });
+    tabs[index].focus({ preventScroll: true });
+  });
+}
 
 tabs.forEach((tab, index) => {
-  tab.addEventListener("click", () => showScene(index));
+  tab.addEventListener("click", () => {
+    demoObserver?.disconnect();
+    showScene(index);
+  });
   tab.addEventListener("keydown", (event) => {
     const nextByKey = {
       ArrowRight: (index + 1) % tabs.length,
@@ -102,12 +130,14 @@ tabs.forEach((tab, index) => {
     const next = nextByKey[event.key];
     if (typeof next !== "number") return;
     event.preventDefault();
+    demoObserver?.disconnect();
     showScene(next);
     tabs[next].focus();
   });
 });
 
 play.addEventListener("click", () => {
+  demoObserver?.disconnect();
   if (motion.matches) {
     const duration = scenes[activeIndex].duration;
     paint(elapsed === duration ? 0 : duration);
@@ -127,6 +157,7 @@ stopDemo.addEventListener("click", () => {
 
 timeline.addEventListener("focus", pause);
 timeline.addEventListener("input", () => {
+  demoObserver?.disconnect();
   const position = Number(timeline.value);
   window.cancelAnimationFrame(frame);
   playing = false;
@@ -147,6 +178,74 @@ if (motion.addEventListener) {
     }
   });
 }
+
+const hero = document.querySelector(".hero");
+const heroPlay = hero.querySelector(".preview-play");
+const heroTime = hero.querySelector(".preview-time");
+const heroWords = Array.from(hero.querySelectorAll("[data-preview-at]"), (element) => ({
+  element,
+  startsAt: Number(element.dataset.previewAt),
+}));
+const heroDuration = 7_000;
+const speakingDuration = 4_000;
+let heroElapsed = 0;
+let heroFrame = 0;
+let heroLastFrame = 0;
+let heroLastPaint = 0;
+let heroVisible = !("IntersectionObserver" in window);
+let heroPaused = false;
+
+function paintHero(time) {
+  const spoken = Math.min(time, speakingDuration);
+  const counter = `00:${String(Math.floor(spoken / 1000)).padStart(2, "0")}`;
+  if (heroTime.textContent !== counter) heroTime.textContent = counter;
+  for (const { element, startsAt } of heroWords) {
+    element.classList.toggle("preview-pending", spoken < startsAt);
+  }
+  hero.style.setProperty("--preview-progress", spoken / speakingDuration);
+  hero.toggleAttribute("data-preview-speaking", hero.hasAttribute("data-preview-active") && spoken < speakingDuration);
+}
+
+function tickHero(now) {
+  heroElapsed = (heroElapsed + now - heroLastFrame) % heroDuration;
+  heroLastFrame = now;
+  if (now - heroLastPaint >= 70) {
+    paintHero(heroElapsed);
+    heroLastPaint = now;
+  }
+  heroFrame = window.requestAnimationFrame(tickHero);
+}
+
+function syncHeroPlayback() {
+  const playing = heroVisible && !document.hidden && !heroPaused && !motion.matches;
+  hero.toggleAttribute("data-preview-active", playing);
+  hero.toggleAttribute("data-preview-paused", heroPaused);
+  heroPlay.hidden = motion.matches;
+  heroPlay.setAttribute("aria-label", heroPaused ? "Play the dictation preview" : "Pause the dictation preview");
+  if (!playing && heroFrame) {
+    window.cancelAnimationFrame(heroFrame);
+    heroFrame = 0;
+  } else if (playing && !heroFrame) {
+    heroLastFrame = performance.now();
+    heroFrame = window.requestAnimationFrame(tickHero);
+  }
+  paintHero(motion.matches ? speakingDuration : heroElapsed);
+}
+
+heroPlay.addEventListener("click", () => {
+  heroPaused = !heroPaused;
+  syncHeroPlayback();
+});
+document.addEventListener("visibilitychange", syncHeroPlayback);
+motion.addEventListener?.("change", syncHeroPlayback);
+if ("IntersectionObserver" in window) {
+  const heroObserver = new IntersectionObserver(([entry]) => {
+    heroVisible = entry.isIntersecting;
+    syncHeroPlayback();
+  });
+  heroObserver.observe(hero.querySelector(".hero-preview"));
+}
+syncHeroPlayback();
 
 const video = document.querySelector("#demo-video");
 const playFilm = document.querySelector(".play-demo");

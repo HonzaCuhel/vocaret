@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f8f6">
+  <meta name="theme-color" content="#faf9f7">
   <title>Vocaret · Private dictation and meetings for Mac</title>
   <meta name="description" content="Speak into any app and follow live meeting transcripts. Vocaret is an open-source menu bar app for Apple Silicon Macs.">
   <meta property="og:title" content="Vocaret · Private dictation and meetings for Mac">
@@ -18,104 +18,164 @@
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
-    <div class="frame header-inner">
-      <a class="brand" href="./"><img src="assets/icon.png" width="34" height="34" alt="">Vocaret</a>
-      <nav aria-label="Main">
-        <a href="#try">Demo</a>
-        <a href="#install">Install</a>
-        <a href="https://github.com/HonzaCuhel/vocaret">GitHub <span aria-hidden="true">↗</span></a>
-      </nav>
-    </div>
+    <a class="brand" href="./"><img src="assets/icon.png" width="27" height="27" alt="">Vocaret</a>
+    <nav aria-label="Main">
+      <a href="#try">Demo</a>
+      <a class="nav-project" href="https://github.com/HonzaCuhel/vocaret">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="nav-install" href="#install">Get Vocaret</a>
+    </nav>
   </header>
 
   <main id="main">
-    <section class="frame hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="context">Open source for macOS</p>
-        <h1 id="hero-title">Say it. <span>See it written.</span></h1>
-        <p class="hero-summary">Dictate into your apps, follow a live meeting transcript, and turn the conversation into notes.</p>
-        <div class="hero-actions">
-          <a class="button primary" href="#install">Get Vocaret <span aria-hidden="true">↓</span></a>
-          <a class="button secondary" href="#demo">Watch the film <span aria-hidden="true">↓</span></a>
-        </div>
-        <p class="requirements">Apple Silicon <span aria-hidden="true">·</span> macOS 14.4+</p>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-media" aria-hidden="true">
+        <picture>
+          <source media="(max-width: 40rem)" srcset="assets/vocaret-studio-mobile.webp" width="720" height="1060">
+          <img src="assets/vocaret-studio.webp" alt="" width="1600" height="900" fetchpriority="high">
+        </picture>
       </div>
+      <div class="hero-content">
+        <div class="hero-copy">
+          <p class="hero-platform">Open source for macOS</p>
+          <h1 id="hero-title">Your voice.<br>Already on the page.</h1>
+          <p class="hero-summary">Dictate into your apps, follow meetings live, and turn the conversation into notes.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#install">Download for Mac <span aria-hidden="true">↓</span></a>
+            <a class="button secondary" href="#demo"><span aria-hidden="true">▷</span> Watch film</a>
+          </div>
+        </div>
 
-      <section class="product-demo" id="try" data-product-demo aria-label="Interactive Vocaret preview">
-        <header class="stage-header">
-          <p>Try Vocaret</p>
-          <span>Simulated examples</span>
+        <div class="hero-preview" role="group" aria-labelledby="hero-preview-title">
+          <div class="preview-head">
+            <span class="preview-label" id="hero-preview-title"><i></i> Dictation preview</span>
+            <button type="button" class="preview-play" aria-label="Pause the dictation preview" hidden>
+              <span class="pause-icon" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="preview-voice" aria-hidden="true">
+            <div class="preview-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <time class="preview-time">00:04</time>
+          </div>
+          <p class="preview-caption"><span data-preview-at="0">I’ll send</span> <span data-preview-at="950">the updated brief</span> <span data-preview-at="2080">tomorrow.</span></p>
+          <div class="preview-progress" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="workflows frame" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">Speak. Then keep going.</h2>
+      <div class="workflow-gallery">
+        <a class="workflow-tile" href="#try" data-open-scene="0">
+          <img src="assets/workflow-dictate.webp" alt="" width="460" height="690" loading="lazy">
+          <span>Dictate <i aria-hidden="true">→</i></span>
+        </a>
+        <a class="workflow-tile" href="#try" data-open-scene="1">
+          <img src="assets/workflow-meeting.webp" alt="" width="460" height="690" loading="lazy">
+          <span>Transcribe meetings <i aria-hidden="true">→</i></span>
+        </a>
+        <a class="workflow-tile" href="#try" data-open-scene="2">
+          <img src="assets/workflow-notes.webp" alt="" width="460" height="690" loading="lazy">
+          <span>Make notes <i aria-hidden="true">→</i></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="product-demo" id="try" data-product-demo aria-labelledby="product-title">
+      <div class="frame product-inner">
+        <header class="product-heading">
+          <h2 id="product-title">Try Vocaret</h2>
+          <p>Play a sample dictation, meeting transcript, or set of AI notes.</p>
         </header>
         <div class="stage-tabs" role="tablist" aria-label="Examples" hidden>
           <button type="button" id="tab-dictation" role="tab" aria-selected="true" aria-controls="panel-dictation">Dictation</button>
-          <button type="button" id="tab-meeting" role="tab" aria-selected="false" aria-controls="panel-meeting" tabindex="-1">Meeting</button>
-          <button type="button" id="tab-notes" role="tab" aria-selected="false" aria-controls="panel-notes" tabindex="-1">Notes</button>
+          <button type="button" id="tab-meeting" role="tab" aria-selected="false" aria-controls="panel-meeting" tabindex="-1">Meetings</button>
+          <button type="button" id="tab-notes" role="tab" aria-selected="false" aria-controls="panel-notes" tabindex="-1">AI notes</button>
         </div>
 
-        <div class="stage-surface">
-          <section class="stage-scene dictation-scene" id="panel-dictation" role="tabpanel" aria-labelledby="tab-dictation" data-duration="4700" tabindex="0">
-            <div class="draft-window">
-              <div class="window-header"><span class="window-dots" aria-hidden="true"></span> Draft</div>
-              <div class="draft-body">
-                <h2>Project update</h2>
-                <p>Here’s the plan from today’s check-in.</p>
-                <p class="draft-output"><span data-at="3600">I’ll send the updated brief tomorrow.</span><span class="text-cursor" aria-hidden="true"></span></p>
-              </div>
+        <div class="product-layout">
+          <div class="stage-explanation">
+            <div data-scene-copy>
+              <h3>Speak into any app.</h3>
+              <p>Hold your shortcut to dictate. See the words as you speak and release to insert them where you’re working.</p>
+              <span class="shortcut"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>D</kbd></span>
             </div>
-            <div class="recording-bar">
-              <div class="recording-title">
-                <span class="voice-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-                <span class="phase"><span data-until="3600">Listening</span><span data-at="3600">Text inserted</span></span>
-                <button class="stop-demo" type="button" aria-label="Stop dictation and insert the sample" hidden><span aria-hidden="true"></span></button>
-              </div>
-              <p class="live-caption" aria-hidden="true"><span data-at="240">I’ll send</span> <span data-at="1050">the updated brief</span> <span data-at="2150">tomorrow.</span></p>
-              <p class="recording-hint">Hold <kbd>⌃⌥D</kbd> to speak <span aria-hidden="true">·</span> release to insert</p>
+            <div data-scene-copy hidden>
+              <h3>Stay in the conversation.</h3>
+              <p>Capture your microphone and call audio together. Follow the transcript live with timestamps and audio-source labels.</p>
+              <span class="shortcut"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd></span>
             </div>
-          </section>
-
-          <section class="stage-scene meeting-scene" id="panel-meeting" role="tabpanel" aria-labelledby="tab-meeting" data-duration="4900" tabindex="0" hidden>
-            <div class="meeting-window">
-              <div class="window-header"><span class="window-dots" aria-hidden="true"></span> Vocaret / Meetings</div>
-              <div class="meeting-body">
-                <h2>Project check-in</h2>
-                <p class="meeting-status"><span data-until="4150">Recording microphone and call audio</span><span data-at="4150">Transcript ready</span></p>
-                <ol class="meeting-lines">
-                  <li data-at="260"><time>00:09</time><b>Me</b><span>Let’s keep the first release simple.</span></li>
-                  <li data-at="1600"><time>00:15</time><b>Them</b><span>I’ll check the install steps.</span></li>
-                  <li data-at="3080"><time>00:24</time><b>Me</b><span>Great. I’ll update the demo.</span></li>
-                </ol>
-              </div>
+            <div data-scene-copy hidden>
+              <h3>Pick up the next steps.</h3>
+              <p>Generate a summary, decisions, and action items on your Mac. Open the full transcript whenever you need the details.</p>
             </div>
-          </section>
-
-          <section class="stage-scene notes-scene" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes" data-duration="4300" tabindex="0" hidden>
-            <div class="meeting-window">
-              <div class="window-header"><span class="window-dots" aria-hidden="true"></span> Vocaret / Meeting notes</div>
-              <div class="meeting-body">
-                <h2>Project check-in</h2>
-                <p class="meeting-status"><span data-until="3500">Drafting notes</span><span data-at="3500">Notes ready</span></p>
-                <div class="notes-sections">
-                  <div data-at="470"><h3>Summary</h3><p>Keep the first release simple and update the demo before sharing.</p></div>
-                  <div data-at="1870"><h3>Action items</h3><ul><li>Check the install steps.</li><li>Update the demo.</li></ul></div>
+          </div>
+          <div class="product-console">
+            <div class="stage-surface">
+              <section class="stage-scene dictation-scene" id="panel-dictation" role="tabpanel" aria-labelledby="tab-dictation" data-duration="4700" tabindex="0">
+                <div class="draft-window">
+                  <div class="window-header"><span class="window-dots" aria-hidden="true"></span> Draft</div>
+                  <div class="draft-body">
+                    <h2>Project update</h2>
+                    <p>Here’s the plan from today’s check-in.</p>
+                    <p class="draft-output"><span data-at="3600">I’ll send the updated brief tomorrow.</span><span class="text-cursor" aria-hidden="true"></span></p>
+                  </div>
                 </div>
-              </div>
-            </div>
-          </section>
-        </div>
+                <div class="recording-bar">
+                  <div class="recording-title">
+                    <span class="voice-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                    <span class="phase"><span data-until="3600">Listening</span><span data-at="3600">Text inserted</span></span>
+                    <button class="stop-demo" type="button" aria-label="Stop dictation and insert the sample" hidden><span aria-hidden="true"></span></button>
+                  </div>
+                  <p class="live-caption" aria-hidden="true"><span data-at="240">I’ll send</span> <span data-at="1050">the updated brief</span> <span data-at="2150">tomorrow.</span></p>
+                  <p class="recording-hint">Hold <kbd>⌃⌥D</kbd> to speak <span aria-hidden="true">·</span> release to insert</p>
+                </div>
+              </section>
 
-        <div class="stage-controls" hidden>
-          <button type="button" class="stage-play">Play</button>
-          <label for="stage-timeline" class="visually-hidden">Preview timeline</label>
-          <input type="range" class="stage-timeline" id="stage-timeline" min="0" max="4700" step="100" value="0">
+              <section class="stage-scene meeting-scene" id="panel-meeting" role="tabpanel" aria-labelledby="tab-meeting" data-duration="4900" tabindex="0" hidden>
+                <div class="meeting-window">
+                  <div class="window-header"><span class="window-dots" aria-hidden="true"></span> Vocaret / Meetings</div>
+                  <div class="meeting-body">
+                    <h2>Project check-in</h2>
+                    <p class="meeting-status"><span data-until="4150">Recording microphone and call audio</span><span data-at="4150">Transcript ready</span></p>
+                    <ol class="meeting-lines">
+                      <li data-at="260"><time>00:09</time><b>Me</b><span>Let’s keep the first release simple.</span></li>
+                      <li data-at="1600"><time>00:15</time><b>Them</b><span>I’ll check the install steps.</span></li>
+                      <li data-at="3080"><time>00:24</time><b>Me</b><span>Great. I’ll update the demo.</span></li>
+                    </ol>
+                  </div>
+                </div>
+              </section>
+
+              <section class="stage-scene notes-scene" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes" data-duration="4300" tabindex="0" hidden>
+                <div class="meeting-window">
+                  <div class="window-header"><span class="window-dots" aria-hidden="true"></span> Vocaret / Meeting notes</div>
+                  <div class="meeting-body">
+                    <h2>Project check-in</h2>
+                    <p class="meeting-status"><span data-until="3500">Drafting notes</span><span data-at="3500">Notes ready</span></p>
+                    <div class="notes-sections">
+                      <div data-at="470"><h3>Summary</h3><p>Keep the first release simple and update the demo before sharing.</p></div>
+                      <div data-at="1870"><h3>Action items</h3><ul><li>Check the install steps.</li><li>Update the demo.</li></ul></div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <div class="stage-controls" hidden>
+              <button type="button" class="stage-play">Play</button>
+              <label for="stage-timeline" class="visually-hidden">Preview timeline</label>
+              <input type="range" class="stage-timeline" id="stage-timeline" min="0" max="4700" step="100" value="0">
+            </div>
+          </div>
         </div>
-      </section>
+      </div>
     </section>
 
     <section class="film-section" id="demo" aria-labelledby="demo-title">
       <div class="frame film-inner">
         <header class="film-copy">
-          <h2 id="demo-title">Dictation and meetings</h2>
-          <p>Watch the 16-second HyperFrames film, or jump straight to a workflow.</p>
+          <h2 id="demo-title">Watch Vocaret in action.</h2>
+          <p>A 16-second product film. Pick a chapter to see dictation or meetings.</p>
           <div class="chapters" role="group" aria-label="Play a film chapter">
             <a href="assets/vocaret-product-demo.mp4#t=0" data-chapter="0" aria-current="true">Dictation <span>0:00</span></a>
             <a href="assets/vocaret-product-demo.mp4#t=8" data-chapter="8" id="meetings">Meetings <span>0:08</span></a>
@@ -142,7 +202,7 @@
 
     <section class="privacy" id="engines" aria-labelledby="privacy-title">
       <div class="frame privacy-inner">
-        <h2 id="privacy-title">Keep audio on your Mac</h2>
+        <h2 id="privacy-title">Your audio can stay on your Mac.</h2>
         <div>
           <p>Keep audio on your Mac with Nemotron or Parakeet. Connect a paid Soniox account if you want cloud transcription and individual speaker labels.</p>
           <a href="https://github.com/HonzaCuhel/vocaret/blob/main/PRIVACY.md">How Vocaret handles audio <span aria-hidden="true">↗</span></a>
