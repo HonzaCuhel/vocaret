@@ -25,7 +25,8 @@ final class SonioxMeetingSessionTests: XCTestCase {
     }
 
     func testFailureRetainsOnlyFinalPrefixAndOtherTrack() async {
-        let mic = FakeMeetingStream(segments: [.init(speakerID: nil, start: 0, end: 1, text: "Known final")], failOnAppend: true)
+        let mic = FakeMeetingStream(segments: [.init(speakerID: nil, start: 0, end: 1, text: "Known final")],
+                                    failOnAppend: true, committedUntil: 2)
         let system = FakeMeetingStream(segments: [.init(speakerID: "2", start: 0, end: 1, text: "Other track")])
         let session = SonioxMeetingSession(microphone: mic, system: system)
         session.append([0.1], speaker: .me)
@@ -34,7 +35,18 @@ final class SonioxMeetingSessionTests: XCTestCase {
         XCTAssertEqual(result.failedSpeakers, [.me])
         XCTAssertEqual(result.mine.map(\.text), ["Known final"])
         XCTAssertEqual(result.mine.first?.speaker, .unidentified(source: .microphone))
+        XCTAssertEqual(result.recoveryStarts[.me], 2)
         XCTAssertEqual(result.theirs.map(\.text), ["Other track"])
+    }
+
+    func testCheckpointBehindFinalSpeechRequestsWholeFile() async {
+        let microphone = FakeMeetingStream(segments: [.init(speakerID: "2", start: 0, end: 2, text: "Final")],
+                                            failOnAppend: true, committedUntil: 1)
+        let session = SonioxMeetingSession(microphone: microphone, system: FakeMeetingStream(segments: []))
+        session.append([0.1], speaker: .me)
+        let result = await session.finish()
+        XCTAssertEqual(result.failedSpeakers, [.me])
+        XCTAssertNil(result.recoveryStarts[.me])
     }
 
     func testEmptyMeetingDoesNotOpenPaidConnections() async {
@@ -45,6 +57,19 @@ final class SonioxMeetingSessionTests: XCTestCase {
         XCTAssertTrue(result.turns.isEmpty)
         let counts = await (mic.starts, system.starts)
         XCTAssertEqual(counts.0 + counts.1, 0)
+    }
+
+    func testLateCaptionCannotOverwriteFinishedTrack() async {
+        let microphone = FakeMeetingStream(segments: [.init(speakerID: "1", start: 0, end: 1, text: "Final")])
+        let updates = MeetingUpdates()
+        let session = SonioxMeetingSession(microphone: microphone, system: FakeMeetingStream(segments: [])) {
+            await updates.add($0)
+        }
+        session.append([0.1], speaker: .me)
+        _ = await session.finish()
+        await microphone.publish([.init(speakerID: "2", start: 0, end: 1, text: "Old tentative")])
+        let finalUpdate = await updates.latest
+        XCTAssertEqual(finalUpdate?.mine.map(\.text), ["Final"])
     }
 
     func testQueueOverflowRequestsWavRecoveryForBothTracks() async {
@@ -71,13 +96,15 @@ final class SonioxMeetingSessionTests: XCTestCase {
 private actor FakeMeetingStream: DiarizedTranscriptionSession {
     let segments: [SonioxDiarizedSegment]
     let failOnAppend: Bool
+    let committedUntil: Double?
     var starts = 0
     var cancelled = false
     var callback: (@Sendable ([SonioxDiarizedSegment]) async -> Void)?
 
-    init(segments: [SonioxDiarizedSegment], failOnAppend: Bool = false) {
+    init(segments: [SonioxDiarizedSegment], failOnAppend: Bool = false, committedUntil: Double? = nil) {
         self.segments = segments
         self.failOnAppend = failOnAppend
+        self.committedUntil = committedUntil
     }
     func start(onPartial: @escaping @Sendable (String) async -> Void,
                onDiarizedSegments: (@Sendable ([SonioxDiarizedSegment]) async -> Void)?) async throws {
@@ -90,5 +117,12 @@ private actor FakeMeetingStream: DiarizedTranscriptionSession {
     }
     func finish() async throws -> String { segments.map(\.text).joined(separator: " ") }
     func finalizedDiarizedSegments() -> [SonioxDiarizedSegment] { segments }
+    func recoveryStart() -> Double? { committedUntil }
     func cancel() { cancelled = true }
+    func publish(_ segments: [SonioxDiarizedSegment]) async { await callback?(segments) }
+}
+
+private actor MeetingUpdates {
+    var latest: MeetingTranscriptionResult?
+    func add(_ result: MeetingTranscriptionResult) { latest = result }
 }

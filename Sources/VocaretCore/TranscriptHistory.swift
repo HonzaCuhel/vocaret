@@ -64,7 +64,13 @@ public final class TranscriptHistory: @unchecked Sendable {
     /// Legacy convenience — no timing information.
     public func record(_ text: String) {
         record(DictationRecord(date: Date(), text: text, recordingSeconds: 0, transcriptionSeconds: 0,
-                               model: SettingsStore.shared.whisperModel))
+                               model: configuredModelLabel))
+    }
+
+    private var configuredModelLabel: String {
+        let engine = SettingsStore.shared.asrEngine
+        if engine == "soniox" { return "Soniox \(SonioxConfiguration.model)" }
+        return Transcriber.configuredDecoder(for: engine)?.modelLabel ?? engine
     }
 
     public func record(_ record: DictationRecord) {

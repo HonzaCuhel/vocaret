@@ -6,6 +6,7 @@
     "dev": "npx --yes hyperframes@0.8.27 preview",
     "check": "npx --yes hyperframes@0.8.27 check",
     "render": "npx --yes hyperframes@0.8.27 render",
-    "publish": "npx --yes hyperframes@0.8.27 publish"
+    "publish": "npx --yes hyperframes@0.8.27 publish",
+    "render:landing": "npx --yes hyperframes@0.8.27 render --composition compositions/landing-demo.html --quality standard --fps 24 --workers 2 --strict --output ../docs/assets/vocaret-product-demo.mp4 && ffmpeg -loglevel error -y -ss 3.1 -i ../docs/assets/vocaret-product-demo.mp4 -frames:v 1 -q:v 2 ../docs/assets/vocaret-product-poster.jpg"
   }
 }

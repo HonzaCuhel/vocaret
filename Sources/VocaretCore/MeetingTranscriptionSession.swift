@@ -5,16 +5,19 @@ struct MeetingTranscriptionResult: Sendable {
     var theirs: [SpokenSegment] = []
     var failedSpeakers: Set<Speaker> = []
     var trackOffsets: [Speaker: Double] = [:]
+    var recoveryStarts: [Speaker: Double] = [:]
 
     @discardableResult
     mutating func recover(_ speaker: Speaker, from segments: [SpokenSegment]) -> Bool {
         let existing = speaker == .me ? mine : theirs
-        guard !segments.isEmpty || existing.isEmpty else { return false }
+        let preservesPrefix = recoveryStarts[speaker] != nil
+        guard preservesPrefix || !segments.isEmpty || existing.isEmpty else { return false }
         let offset = trackOffsets[speaker] ?? 0
         let aligned = segments.map {
             SpokenSegment(start: $0.start + offset, end: $0.end + offset, text: $0.text, speaker: $0.speaker)
         }
-        if speaker == .me { mine = aligned } else { theirs = aligned }
+        let recovered = preservesPrefix ? existing + aligned : aligned
+        if speaker == .me { mine = recovered } else { theirs = recovered }
         failedSpeakers.remove(speaker)
         return true
     }
@@ -25,6 +28,7 @@ struct MeetingTranscriptionResult: Sendable {
 /// Sample-count bounded bridge. Capture never waits for inference; the WAV is
 /// the recovery source if a cold model or slow machine falls behind.
 final class MeetingAudioBuffer: @unchecked Sendable {
+    static let defaultMaxSamples = 16_000 * 120
     struct Packet: Sendable {
         let speaker: Speaker
         let samples: [Float]
@@ -40,7 +44,7 @@ final class MeetingAudioBuffer: @unchecked Sendable {
     private var origin: TimeInterval?
     private var trackOffsets: [Speaker: Double] = [:]
 
-    init(maxSamples: Int = 16_000 * 120) {
+    init(maxSamples: Int = MeetingAudioBuffer.defaultMaxSamples) {
         precondition(maxSamples > 0)
         self.maxSamples = maxSamples
         let pair = AsyncStream<Packet>.makeStream()
@@ -99,16 +103,20 @@ protocol MeetingSession: Sendable {
 
 final class MeetingTranscriptionSession: MeetingSession {
     typealias Decode = @Sendable ([Float], Double) async throws -> [SpokenSegment]
+    // Both tracks may arrive before a cold Core ML model is ready. Three
+    // minutes per track bounds pending PCM to about 22 MiB on Apple Silicon.
+    private static let maxLocalBufferedSamples = 16_000 * 2 * 180
     private let buffer: MeetingAudioBuffer
     private let task: Task<MeetingTranscriptionResult, Never>
 
     init(
+        maxBufferedSamples: Int = MeetingTranscriptionSession.maxLocalBufferedSamples,
         prepare: @escaping @Sendable () async -> Void = {},
         release: @escaping @Sendable () async -> Void = {},
         decode: @escaping Decode,
         onUpdate: @escaping @Sendable (MeetingTranscriptionResult) async -> Void = { _ in }
     ) {
-        let buffer = MeetingAudioBuffer()
+        let buffer = MeetingAudioBuffer(maxSamples: maxBufferedSamples)
         self.buffer = buffer
         task = Task.detached(priority: .userInitiated) {
             await prepare()
@@ -127,15 +135,18 @@ final class MeetingTranscriptionSession: MeetingSession {
                 }
             }
             if !Task.isCancelled {
-                for speaker in [Speaker.me, .them] {
-                    for chunk in chunkers[speaker, default: .init()].finish() {
-                        await Self.decode(chunk, speaker: speaker, offset: offsets[speaker] ?? 0,
-                                          result: &result, using: decode, onUpdate: onUpdate)
-                    }
-                }
                 if buffer.hasOverflowed {
+                    // The last queued packet may stop mid-word. Read that
+                    // unfinished utterance from disk after the last good chunk.
                     result.failedSpeakers.formUnion([.me, .them])
                     await onUpdate(result)
+                } else {
+                    for speaker in [Speaker.me, .them] {
+                        for chunk in chunkers[speaker, default: .init()].finish() {
+                            await Self.decode(chunk, speaker: speaker, offset: offsets[speaker] ?? 0,
+                                              result: &result, using: decode, onUpdate: onUpdate)
+                        }
+                    }
                 }
             }
             await release()
@@ -153,6 +164,7 @@ final class MeetingTranscriptionSession: MeetingSession {
             let segments = try await decode(chunk.samples, offset + Double(chunk.startSample) / 16_000)
             guard !Task.isCancelled else { return }
             if speaker == .me { result.mine += segments } else { result.theirs += segments }
+            result.recoveryStarts[speaker] = Double(chunk.startSample + chunk.samples.count) / 16_000
             if !segments.isEmpty { await onUpdate(result) }
         } catch {
             guard !Task.isCancelled else { return }

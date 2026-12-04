@@ -80,9 +80,18 @@ public final class HotkeyManager {
 
     private var handlers: [UInt32: (TimeInterval) -> Void] = [:]
     private var releaseHandlers: [UInt32: (TimeInterval) -> Void] = [:]
-    private var refs: [UInt32: EventHotKeyRef] = [:]
-    private var keyCodes: [UInt32: UInt32] = [:]
+    private struct Registration {
+        let ref: EventHotKeyRef
+        let signature: OSType
+        let chord: ShortcutChord
+    }
+
+    private static let eventSignature: OSType = 0x5643_5254 // 'VCRT'
+    private var registrations: [UInt32: Registration] = [:]
+    private var nextSignature = eventSignature + 1
+    var shortcutRecorder: (owner: UUID, record: (ShortcutChord) -> Bool, cancel: () -> Void)?
     private var pressStates: [UInt32: HotkeyPressState] = [:]
+    private var recordedPresses: Set<UInt32> = []
     private var physicalReleaseTimer: DispatchSourceTimer?
     private var eventHandlerInstalled = false
 
@@ -109,35 +118,51 @@ public final class HotkeyManager {
         onRelease: ((TimeInterval) -> Void)? = nil
     ) throws {
         installEventHandlerIfNeeded()
-        unregister(id: id)
+        let chord = ShortcutChord(keyCode: keyCode, modifiers: modifiers)
+        if registrations[id]?.chord == chord {
+            handlers[id] = handler
+            releaseHandlers[id] = onRelease
+            return
+        }
 
+        // The new chord is registered first. A conflict leaves the previous
+        // shortcut and its release handler intact.
+        let signature: OSType
+        if registrations[id] == nil {
+            signature = Self.eventSignature
+        } else {
+            signature = nextSignature
+            nextSignature &+= 1
+        }
         var ref: EventHotKeyRef?
-        let hotKeyID = EventHotKeyID(signature: OSType(0x5643_5254), id: id) // 'VCRT'
-        let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetEventDispatcherTarget(), 0, &ref)
+        let hotKeyID = EventHotKeyID(signature: signature, id: id)
+        let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetEventDispatcherTarget(),
+                                         UInt32(kEventHotKeyExclusive), &ref)
         guard status == noErr, let ref else {
             throw HotkeyError.registrationFailed(status)
         }
-        refs[id] = ref
+        unregister(id: id)
+        registrations[id] = Registration(ref: ref, signature: signature, chord: chord)
         handlers[id] = handler
         releaseHandlers[id] = onRelease
-        keyCodes[id] = keyCode
         pressStates[id] = HotkeyPressState()
     }
 
     public func unregister(id: UInt32) {
-        if let ref = refs.removeValue(forKey: id) {
-            UnregisterEventHotKey(ref)
+        if let previous = registrations.removeValue(forKey: id) {
+            UnregisterEventHotKey(previous.ref)
         }
         handlers.removeValue(forKey: id)
         releaseHandlers.removeValue(forKey: id)
-        keyCodes.removeValue(forKey: id)
         pressStates.removeValue(forKey: id)
+        recordedPresses.remove(id)
         if watchedID == id { endReleaseWatch() }
         stopPhysicalReleaseTimerIfIdle()
     }
 
-    private func fire(id: UInt32, released: Bool, at time: TimeInterval) {
-        guard let keyCode = keyCodes[id] else { return }
+    private func fire(id: UInt32, signature: OSType, released: Bool, at time: TimeInterval) {
+        guard let registration = registrations[id], registration.signature == signature else { return }
+        let keyCode = registration.chord.keyCode
         let keyIsDown = Self.isKeyDown(keyCode)
         if released {
             guard let releasedAt = pressStates[id]?.carbonRelease(keyIsDown: keyIsDown, at: time) else { return }
@@ -148,10 +173,15 @@ public final class HotkeyManager {
             if let releasedAt = pressStates[id]?.releaseBeforeNewPress(at: time) {
                 deliverRelease(id: id, at: releasedAt)
             }
-            guard keyCodes[id] == keyCode else { return }
+            guard registrations[id]?.signature == signature else { return }
             guard pressStates[id]?.press(keyIsDown: keyIsDown, at: time) == true else { return }
-            if releaseHandlers[id] != nil { beginReleaseWatch(id: id, keyCode: keyCode) }
             startPhysicalReleaseTimerIfNeeded()
+            if (id == HotkeyID.dictation || id == HotkeyID.meeting),
+               shortcutRecorder?.record(registration.chord) == true {
+                recordedPresses.insert(id)
+                return
+            }
+            if releaseHandlers[id] != nil { beginReleaseWatch(id: id, keyCode: keyCode) }
             handlers[id]?(time)
         }
     }
@@ -170,7 +200,7 @@ public final class HotkeyManager {
             guard let self else { return }
             let time = GetCurrentEventTime()
             for id in Array(self.pressStates.keys) {
-                guard let key = self.keyCodes[id] else { continue }
+                guard let key = self.registrations[id]?.chord.keyCode else { continue }
                 if let releasedAt = self.pressStates[id]?.poll(keyIsDown: Self.isKeyDown(key), at: time) {
                     self.deliverRelease(id: id, at: releasedAt)
                 }
@@ -195,7 +225,7 @@ public final class HotkeyManager {
     private func deliverRelease(id: UInt32, at time: TimeInterval) {
         if watchedID == id { endReleaseWatch() }
         stopPhysicalReleaseTimerIfIdle()
-        releaseHandlers[id]?(time)
+        if recordedPresses.remove(id) == nil { releaseHandlers[id]?(time) }
     }
 
     /// Watch the trigger itself while held. Its original key-up timestamp still
@@ -204,7 +234,7 @@ public final class HotkeyManager {
         endReleaseWatch()
         watchedID = id
         let handler: (NSEvent) -> Void = { [weak self] event in
-            guard let self, self.watchedID == id, self.keyCodes[id] == keyCode,
+            guard let self, self.watchedID == id, self.registrations[id]?.chord.keyCode == keyCode,
                   UInt32(event.keyCode) == keyCode,
                   self.pressStates[id]?.release(at: event.timestamp) == true else { return }
             self.deliverRelease(id: id, at: event.timestamp)
@@ -259,16 +289,42 @@ public final class HotkeyManager {
         return text + keyName(keyCode)
     }
 
-    private static func keyName(_ keyCode: UInt32) -> String {
-        let names: [UInt32: String] = [
-            49: "Space", 53: "Esc", 36: "Return", 48: "Tab", 51: "Delete",
+    static func keyName(_ keyCode: UInt32) -> String {
+        let fallbackNames: [UInt32: String] = [
             0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H", 34: "I", 38: "J",
             40: "K", 37: "L", 46: "M", 45: "N", 31: "O", 35: "P", 12: "Q", 15: "R", 1: "S", 17: "T",
             32: "U", 9: "V", 13: "W", 7: "X", 16: "Y", 6: "Z",
+        ]
+        let specialKeys: [UInt32: String] = [
+            49: "Space", 53: "Esc", 36: "Return", 48: "Tab", 51: "Delete",
             122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
             101: "F9", 109: "F10", 103: "F11", 111: "F12",
+            UInt32(kVK_LeftArrow): "←", UInt32(kVK_RightArrow): "→",
+            UInt32(kVK_UpArrow): "↑", UInt32(kVK_DownArrow): "↓",
+            UInt32(kVK_ForwardDelete): "⌦", UInt32(kVK_Home): "↖", UInt32(kVK_End): "↘",
+            UInt32(kVK_PageUp): "⇞", UInt32(kVK_PageDown): "⇟",
+            UInt32(kVK_F13): "F13", UInt32(kVK_F14): "F14", UInt32(kVK_F15): "F15", UInt32(kVK_F16): "F16",
+            UInt32(kVK_F17): "F17", UInt32(kVK_F18): "F18", UInt32(kVK_F19): "F19", UInt32(kVK_F20): "F20",
         ]
-        return names[keyCode] ?? "key\(keyCode)"
+        return specialKeys[keyCode] ?? layoutKeyName(keyCode) ?? fallbackNames[keyCode] ?? "key\(keyCode)"
+    }
+
+    private static func layoutKeyName(_ keyCode: UInt32) -> String? {
+        guard let code = UInt16(exactly: keyCode),
+              let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue()
+        guard let bytes = CFDataGetBytePtr(data) else { return nil }
+        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+        var output = [UniChar](repeating: 0, count: 8)
+        var deadKeyState: UInt32 = 0
+        var count = 0
+        let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                    UInt32(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, output.count, &count, &output)
+        guard status == noErr, count > 0 else { return nil }
+        let name = String(decoding: output.prefix(count), as: UTF16.self)
+        return name.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 }
+            ? name.uppercased() : nil
     }
 
     private func installEventHandlerIfNeeded() {
@@ -295,7 +351,7 @@ public final class HotkeyManager {
             let time = GetEventTime(event)
             let manager = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
             DispatchQueue.main.async {
-                manager.fire(id: hotKeyID.id, released: released, at: time)
+                manager.fire(id: hotKeyID.id, signature: hotKeyID.signature, released: released, at: time)
             }
             return noErr
         }

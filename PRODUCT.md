@@ -16,7 +16,7 @@ Hold a shortcut, speak, and release to insert text at the current cursor. Succes
 
 ## Positioning
 
-Vocaret combines local-first Whisper or Parakeet transcription, optional Soniox live words, bilingual utterance handling, and a complete local fallback recording in one macOS menu-bar app.
+Vocaret combines local-first Nemotron or Parakeet transcription, optional Soniox live words, bilingual utterance handling, and a complete local fallback recording in one macOS menu-bar app.
 
 ## Operating Context
 

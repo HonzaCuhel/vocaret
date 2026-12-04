@@ -1,288 +1,322 @@
-/* Original WebGL voice sculpture. No CDN, framework, microphone or network calls. */
-(() => {
-  const stage = document.querySelector("[data-stage]");
-  const canvas = document.querySelector("#voice-space");
-  const toggle = document.querySelector("[data-motion]");
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const status = document.querySelector("[data-scene-status]");
-  let paused = false,
-    visible = true,
-    lost = false,
-    frame = 0,
-    last = 0,
-    time = 0;
-  let targetX = 0,
-    targetY = 0,
-    pointerX = 0,
-    pointerY = 0,
-    mode = 0;
-  let gl,
-    program,
-    buffer,
-    uniforms,
-    count = 0;
-  const examples = {
-    dictate: [
-      "Dictation",
-      "I’ll send the updated\nreport tomorrow.",
-      "Hold ⌃⌥D · speak · release",
-      0,
-    ],
-    meeting: [
-      "Local meeting",
-      "Stay with the conversation.\nFollow both sides.",
-      "Mic + system audio · on your Mac",
-      1,
-    ],
-    local: [
-      "Local dictation",
-      "Zítra máme schůzku\nv devět hodin ráno.",
-      "Nemotron · on your Mac",
-      2,
-    ],
+const productDemo = document.querySelector("[data-product-demo]");
+const tabs = Array.from(productDemo.querySelectorAll('[role="tab"]'));
+const sceneCopies = Array.from(productDemo.querySelectorAll("[data-scene-copy]"));
+const scenes = tabs.map((tab) => {
+  const panel = document.getElementById(tab.getAttribute("aria-controls"));
+  return {
+    panel,
+    duration: Number(panel.dataset.duration),
+    steps: Array.from(panel.querySelectorAll("[data-at], [data-until]"), (element) => ({
+      element,
+      start: Number(element.dataset.at || 0),
+      end: Number(element.dataset.until || Infinity),
+    })),
   };
-  document.querySelectorAll("[data-mode]").forEach((button) =>
-    button.addEventListener("click", () => {
-      const example = examples[button.dataset.mode];
-      document.querySelector("[data-widget-state]").textContent = example[0];
-      const copy = document.querySelector("[data-widget-copy]");
-      copy.textContent = example[1];
-      copy.lang = button.dataset.mode === "local" ? "cs" : "en";
-      document.querySelector("[data-widget-detail]").textContent = example[2];
-      document
-        .querySelectorAll("[data-mode]")
-        .forEach((item) =>
-          item.setAttribute("aria-pressed", String(item === button)),
-        );
-      mode = example[3];
-      render();
-    }),
-  );
-  function fallback() {
-    cancelAnimationFrame(frame);
-    frame = 0;
-    stage.dataset.renderer = "fallback";
-    stage.dataset.animating = "false";
-    status.textContent = "Static illustration · 3D unavailable";
-    toggle.hidden = true;
+});
+const play = productDemo.querySelector(".stage-play");
+const stopDemo = productDemo.querySelector(".stop-demo");
+const timeline = productDemo.querySelector(".stage-timeline");
+const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let activeIndex = 0;
+let elapsed = 0;
+let frame = 0;
+let playbackStart = 0;
+let playing = false;
+
+function paint(time) {
+  const scene = scenes[activeIndex];
+  elapsed = Math.max(0, Math.min(time, scene.duration));
+  for (const { element, start, end } of scene.steps) {
+    element.classList.toggle("pending", elapsed < start || elapsed >= end);
   }
-  function shader(type, source) {
-    const result = gl.createShader(type);
-    gl.shaderSource(result, source);
-    gl.compileShader(result);
-    if (!gl.getShaderParameter(result, gl.COMPILE_STATUS)) {
-      gl.deleteShader(result);
-      throw new Error("Shader unavailable");
-    }
-    return result;
+  productDemo.dataset.speaking = String(activeIndex === 0 && playing && elapsed < 3600);
+  stopDemo.hidden = activeIndex !== 0 || elapsed >= 3600;
+  timeline.value = elapsed;
+  timeline.setAttribute("aria-valuetext", `${(elapsed / 1000).toFixed(1)} seconds`);
+}
+
+function updatePlayLabel() {
+  const complete = elapsed === scenes[activeIndex].duration;
+  const label = motion.matches
+    ? (complete ? "Show start" : "Show result")
+    : (playing ? "Pause" : (complete ? "Replay" : (elapsed ? "Resume" : "Play")));
+  if (play.textContent !== label) play.textContent = label;
+}
+
+function pause() {
+  window.cancelAnimationFrame(frame);
+  playing = false;
+  paint(elapsed);
+  updatePlayLabel();
+}
+
+function tick(now) {
+  paint(now - playbackStart);
+  if (elapsed < scenes[activeIndex].duration) {
+    frame = window.requestAnimationFrame(tick);
+  } else {
+    pause();
   }
-  function setup() {
-    try {
-      gl = canvas.getContext("webgl", {
-        alpha: true,
-        antialias: false,
-        powerPreference: "low-power",
-        preserveDrawingBuffer: false,
-      });
-      if (!gl) {
-        fallback();
-        return;
-      }
-      const vertex = shader(
-        gl.VERTEX_SHADER,
-        `
-        attribute vec4 point;
-        uniform float time, aspect, pixelRatio, mode;
-        uniform vec2 pointer;
-        varying vec3 tint;
-        varying float opacity;
-        void main() {
-          vec3 p = point.xyz;
-          float a = time * .14 + pointer.x * .45;
-          float b = -.22 + pointer.y * .32;
-          float pulse = 1.0 + .035 * sin(time * 1.6 + p.y * 4.0);
-          p *= pulse;
-          p.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * p.xz;
-          p.yz = mat2(cos(b), -sin(b), sin(b), cos(b)) * p.yz;
-          float depth = 3.5 - p.z;
-          vec2 projected = p.xy * 2.55 / depth;
-          projected.x /= aspect;
-          projected.y += .16;
-          gl_Position = vec4(projected, 0., 1.);
-          gl_PointSize = clamp((point.w + 1.1) * 3.0 / depth * pixelRatio, 1.0, 8.0);
-          tint = mix(vec3(.32,.85,1.), vec3(.66,.46,1.), clamp((p.y+1.5)/3.0 + mode*.12,0.,1.));
-          opacity = .25 + .7 * ((p.z + 1.7) / 3.4);
-        }`,
-      );
-      const fragment = shader(
-        gl.FRAGMENT_SHADER,
-        `precision mediump float; varying vec3 tint; varying float opacity; void main(){float d=length(gl_PointCoord-vec2(.5));float a=(1.-smoothstep(.12,.5,d))*opacity;gl_FragColor=vec4(tint,a);}`,
-      );
-      program = gl.createProgram();
-      gl.attachShader(program, vertex);
-      gl.attachShader(program, fragment);
-      gl.linkProgram(program);
-      gl.deleteShader(vertex);
-      gl.deleteShader(fragment);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-        throw new Error("Program unavailable");
-      const points = [];
-      // Deterministic Fibonacci sphere with intersecting orbital bands, all true 3D points.
-      const total = 1900;
-      for (let i = 0; i < total; i++) {
-        const y = 1 - (2 * (i + 0.5)) / total,
-          radius = Math.sqrt(1 - y * y),
-          angle = i * 2.3999632297;
-        points.push(
-          Math.cos(angle) * radius,
-          y,
-          Math.sin(angle) * radius,
-          0.7 + (i % 5) * 0.2,
-        );
-      }
-      for (let ring = 0; ring < 3; ring++)
-        for (let i = 0; i < 460; i++) {
-          const a = (i / 460) * Math.PI * 2,
-            tilt = 0.55 + ring * 0.8,
-            r = 1.35 + ring * 0.13;
-          points.push(
-            Math.cos(a) * r,
-            Math.sin(a) * r * Math.cos(tilt),
-            Math.sin(a) * r * Math.sin(tilt),
-            0.45,
-          );
-        }
-      count = points.length / 4;
-      buffer = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
-      gl.useProgram(program);
-      const location = gl.getAttribLocation(program, "point");
-      gl.enableVertexAttribArray(location);
-      gl.vertexAttribPointer(location, 4, gl.FLOAT, false, 0, 0);
-      uniforms = Object.fromEntries(
-        ["time", "aspect", "pixelRatio", "mode", "pointer"].map((name) => [
-          name,
-          gl.getUniformLocation(program, name),
-        ]),
-      );
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      gl.clearColor(0, 0, 0, 0);
-      lost = false;
-      stage.dataset.renderer = "webgl";
-      toggle.hidden = false;
-      resize();
-      update();
-    } catch {
-      fallback();
-    }
-  }
-  function render() {
-    if (!gl || lost || stage.dataset.renderer !== "webgl") return;
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(program);
-    gl.uniform1f(uniforms.time, time);
-    gl.uniform1f(uniforms.aspect, canvas.width / canvas.height);
-    gl.uniform1f(uniforms.pixelRatio, Math.min(devicePixelRatio || 1, 1.75));
-    gl.uniform1f(uniforms.mode, mode);
-    gl.uniform2f(uniforms.pointer, pointerX, pointerY);
-    gl.drawArrays(gl.POINTS, 0, count);
-  }
-  function resize() {
-    const bounds = canvas.getBoundingClientRect(),
-      dpr = Math.min(devicePixelRatio || 1, 1.75);
-    canvas.width = Math.max(1, Math.round(bounds.width * dpr));
-    canvas.height = Math.max(1, Math.round(bounds.height * dpr));
-    if (gl && !lost) gl.viewport(0, 0, canvas.width, canvas.height);
-    render();
-  }
-  function canAnimate() {
-    return (
-      !paused &&
-      !reduced.matches &&
-      !document.hidden &&
-      visible &&
-      !lost &&
-      stage.dataset.renderer === "webgl"
-    );
-  }
-  function tick(now) {
-    frame = 0;
-    if (!canAnimate()) {
-      update();
-      return;
-    }
-    // Limit drawing to 30 fps, including high refresh-rate displays.
-    if (now - last >= 32) {
-      time += Math.min((now - last) / 1000, 0.05);
-      last = now;
-      pointerX += (targetX - pointerX) * 0.07;
-      pointerY += (targetY - pointerY) * 0.07;
-      render();
-    }
-    frame = requestAnimationFrame(tick);
-  }
-  function update() {
-    cancelAnimationFrame(frame);
-    frame = 0;
-    const active = canAnimate();
-    stage.dataset.animating = String(active);
-    document.body.classList.toggle("motion-paused", paused || reduced.matches);
-    toggle.textContent = reduced.matches
-      ? "Reduced motion"
-      : paused
-        ? "Resume motion"
-        : "Pause motion";
-    toggle.disabled = reduced.matches;
-    toggle.setAttribute("aria-pressed", String(paused || reduced.matches));
-    if (stage.dataset.renderer === "webgl")
-      status.textContent = reduced.matches
-        ? "3D illustration · reduced motion"
-        : paused
-          ? "3D illustration · paused"
-          : "Interactive 3D · move your pointer";
-    if (active) {
-      last = performance.now();
-      frame = requestAnimationFrame(tick);
-    } else render();
-  }
-  toggle.addEventListener("click", () => {
-    paused = !paused;
-    update();
+}
+
+function start() {
+  if (elapsed === scenes[activeIndex].duration) elapsed = 0;
+  playbackStart = performance.now() - elapsed;
+  playing = true;
+  paint(elapsed);
+  updatePlayLabel();
+  frame = window.requestAnimationFrame(tick);
+}
+
+function showScene(index, autoplay = true) {
+  window.cancelAnimationFrame(frame);
+  playing = false;
+  activeIndex = index;
+
+  scenes.forEach(({ panel }, sceneIndex) => {
+    const isActive = sceneIndex === index;
+    panel.hidden = !isActive;
+    sceneCopies[sceneIndex].hidden = !isActive;
+    tabs[sceneIndex].setAttribute("aria-selected", String(isActive));
+    tabs[sceneIndex].tabIndex = isActive ? 0 : -1;
   });
-  reduced.addEventListener("change", update);
-  document.addEventListener("visibilitychange", update);
-  stage.addEventListener(
-    "pointermove",
-    (event) => {
-      if (!canAnimate() || event.pointerType === "touch") return;
-      const r = stage.getBoundingClientRect();
-      targetX = (event.clientX - r.left) / r.width - 0.5;
-      targetY = (event.clientY - r.top) / r.height - 0.5;
-    },
-    { passive: true },
-  );
-  stage.addEventListener("pointerleave", () => {
-    targetX = targetY = 0;
-  });
-  if ("IntersectionObserver" in window)
-    new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      update();
-    }).observe(stage);
-  if ("ResizeObserver" in window) new ResizeObserver(resize).observe(stage);
-  else window.addEventListener("resize", resize);
-  canvas.addEventListener("webglcontextlost", (event) => {
+  const scene = scenes[index];
+  scene.panel.dataset.enhanced = "";
+  timeline.max = scene.duration;
+  paint(motion.matches || !autoplay ? scene.duration : 0);
+  if (!motion.matches && autoplay) start();
+  else updatePlayLabel();
+}
+
+productDemo.querySelector(".stage-tabs").hidden = false;
+productDemo.querySelector(".stage-controls").hidden = false;
+showScene(activeIndex, false);
+
+let demoObserver;
+if ("IntersectionObserver" in window) {
+  demoObserver = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    demoObserver.disconnect();
+    showScene(activeIndex);
+  }, { threshold: .22 });
+  demoObserver.observe(productDemo.querySelector(".stage-surface"));
+}
+
+for (const link of document.querySelectorAll("[data-open-scene]")) {
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    lost = true;
-    fallback();
+    const index = Number(link.dataset.openScene);
+    demoObserver?.disconnect();
+    showScene(index);
+    if (location.hash !== link.hash) history.pushState(null, "", link.hash);
+    productDemo.scrollIntoView({ block: "start" });
+    tabs[index].focus({ preventScroll: true });
   });
-  canvas.addEventListener("webglcontextrestored", setup);
-  window.addEventListener("pagehide", () => {
-    cancelAnimationFrame(frame);
-    frame = 0;
+}
+
+tabs.forEach((tab, index) => {
+  tab.addEventListener("click", () => {
+    demoObserver?.disconnect();
+    showScene(index);
   });
-  window.addEventListener("pageshow", update);
-  setup();
-})();
+  tab.addEventListener("keydown", (event) => {
+    const nextByKey = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    const next = nextByKey[event.key];
+    if (typeof next !== "number") return;
+    event.preventDefault();
+    demoObserver?.disconnect();
+    showScene(next);
+    tabs[next].focus();
+  });
+});
+
+play.addEventListener("click", () => {
+  demoObserver?.disconnect();
+  if (motion.matches) {
+    const duration = scenes[activeIndex].duration;
+    paint(elapsed === duration ? 0 : duration);
+    updatePlayLabel();
+  } else if (playing) {
+    pause();
+  } else {
+    start();
+  }
+});
+
+stopDemo.addEventListener("click", () => {
+  elapsed = scenes[activeIndex].duration;
+  pause();
+  play.focus({ preventScroll: true });
+});
+
+timeline.addEventListener("focus", pause);
+timeline.addEventListener("input", () => {
+  demoObserver?.disconnect();
+  const position = Number(timeline.value);
+  window.cancelAnimationFrame(frame);
+  playing = false;
+  paint(position);
+  updatePlayLabel();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && playing) pause();
+});
+
+if (motion.addEventListener) {
+  motion.addEventListener("change", () => {
+    pause();
+    if (motion.matches) {
+      paint(scenes[activeIndex].duration);
+      updatePlayLabel();
+    }
+  });
+}
+
+const hero = document.querySelector(".hero");
+const heroPlay = hero.querySelector(".preview-play");
+const heroTime = hero.querySelector(".preview-time");
+const heroWords = Array.from(hero.querySelectorAll("[data-preview-at]"), (element) => ({
+  element,
+  startsAt: Number(element.dataset.previewAt),
+}));
+const heroDuration = 7_000;
+const speakingDuration = 4_000;
+let heroElapsed = 0;
+let heroFrame = 0;
+let heroLastFrame = 0;
+let heroLastPaint = 0;
+let heroVisible = !("IntersectionObserver" in window);
+let heroPaused = false;
+
+function paintHero(time) {
+  const spoken = Math.min(time, speakingDuration);
+  const counter = `00:${String(Math.floor(spoken / 1000)).padStart(2, "0")}`;
+  if (heroTime.textContent !== counter) heroTime.textContent = counter;
+  for (const { element, startsAt } of heroWords) {
+    element.classList.toggle("preview-pending", spoken < startsAt);
+  }
+  hero.style.setProperty("--preview-progress", spoken / speakingDuration);
+  hero.toggleAttribute("data-preview-speaking", hero.hasAttribute("data-preview-active") && spoken < speakingDuration);
+}
+
+function tickHero(now) {
+  heroElapsed = (heroElapsed + now - heroLastFrame) % heroDuration;
+  heroLastFrame = now;
+  if (now - heroLastPaint >= 70) {
+    paintHero(heroElapsed);
+    heroLastPaint = now;
+  }
+  heroFrame = window.requestAnimationFrame(tickHero);
+}
+
+function syncHeroPlayback() {
+  const playing = heroVisible && !document.hidden && !heroPaused && !motion.matches;
+  hero.toggleAttribute("data-preview-active", playing);
+  hero.toggleAttribute("data-preview-paused", heroPaused);
+  heroPlay.hidden = motion.matches;
+  heroPlay.setAttribute("aria-label", heroPaused ? "Play the dictation preview" : "Pause the dictation preview");
+  if (!playing && heroFrame) {
+    window.cancelAnimationFrame(heroFrame);
+    heroFrame = 0;
+  } else if (playing && !heroFrame) {
+    heroLastFrame = performance.now();
+    heroFrame = window.requestAnimationFrame(tickHero);
+  }
+  paintHero(motion.matches ? speakingDuration : heroElapsed);
+}
+
+heroPlay.addEventListener("click", () => {
+  heroPaused = !heroPaused;
+  syncHeroPlayback();
+});
+document.addEventListener("visibilitychange", syncHeroPlayback);
+motion.addEventListener?.("change", syncHeroPlayback);
+if ("IntersectionObserver" in window) {
+  const heroObserver = new IntersectionObserver(([entry]) => {
+    heroVisible = entry.isIntersecting;
+    syncHeroPlayback();
+  });
+  heroObserver.observe(hero.querySelector(".hero-preview"));
+}
+syncHeroPlayback();
+
+const video = document.querySelector("#demo-video");
+const playFilm = document.querySelector(".play-demo");
+const chapters = Array.from(document.querySelectorAll("[data-chapter]"));
+
+if (video && video.canPlayType("video/mp4")) {
+  video.controls = false;
+  playFilm.hidden = false;
+
+  const playFrom = (time, fallback) => {
+    if (playing) pause();
+    video.controls = true;
+    playFilm.hidden = true;
+    video.currentTime = time;
+    video.play().catch((error) => {
+      if (error.name === "NotSupportedError") window.location.assign(fallback);
+    });
+  };
+
+  document.querySelector("[data-play-film]").addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || video.error) return;
+    playFrom(0, chapters[0].href);
+  });
+
+  playFilm.addEventListener("click", () => {
+    playFrom(0, chapters[0].href);
+    video.focus({ preventScroll: true });
+  });
+
+  const updateChapter = () => {
+    let active = chapters[0];
+    for (const chapter of chapters) {
+      if (Number(chapter.dataset.chapter) <= video.currentTime) active = chapter;
+    }
+    for (const chapter of chapters) {
+      if (chapter === active) {
+        chapter.setAttribute("aria-current", "true");
+      } else {
+        chapter.removeAttribute("aria-current");
+      }
+    }
+  };
+
+  for (const chapter of chapters) {
+    chapter.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || video.error) return;
+      event.preventDefault();
+      playFrom(Number(chapter.dataset.chapter), chapter.href);
+    });
+  }
+  video.addEventListener("timeupdate", updateChapter);
+  video.addEventListener("seeked", updateChapter);
+}
+
+const copy = document.querySelector("[data-copy]");
+const status = document.querySelector("#copy-status");
+if (navigator.clipboard && window.isSecureContext) {
+  copy.hidden = false;
+  copy.addEventListener("click", async () => {
+    const code = document.getElementById(copy.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      copy.textContent = "Copied";
+      status.textContent = "Installation commands copied.";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      status.textContent = "Installation commands selected. Copy them with your keyboard.";
+    }
+  });
+}

@@ -1,6 +1,5 @@
 import AppKit
 import Darwin
-import WhisperKit
 import XCTest
 @testable import VocaretCore
 
@@ -13,11 +12,10 @@ final class MeetingStressTests: XCTestCase {
             throw XCTSkip("Opt-in ten-minute synthetic meeting; requires a cached local model")
         }
         let settings = SettingsStore.shared
-        let decoder = settings.modelsDir.appendingPathComponent(
-            "models/argmaxinc/whisperkit-coreml/\(settings.whisperModel)/TextDecoder.mlmodelc"
-        )
-        guard FileManager.default.fileExists(atPath: decoder.path) else {
-            throw XCTSkip("The selected model is not cached; this test must not download it")
+        let engine = "nemotron"
+        guard case .nemotron = Transcriber.configuredDecoder(for: engine),
+              NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
+            throw XCTSkip("A supported language and cached Nemotron are required")
         }
         let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".aiff")
         defer { try? FileManager.default.removeItem(at: fixture) }
@@ -28,7 +26,7 @@ final class MeetingStressTests: XCTestCase {
         try say.run()
         await Task.detached { say.waitUntilExit() }.value
         XCTAssertEqual(say.terminationStatus, 0)
-        let speech = try AudioProcessor.loadAudioAsFloatArray(fromPath: fixture.path)
+        let speech = try MeetingAudioFileReader.readSamples(from: fixture)
         XCTAssertFalse(speech.isEmpty)
         let pattern = speech + [Float](repeating: 0, count: 16_000)
 
@@ -47,11 +45,11 @@ final class MeetingStressTests: XCTestCase {
         app.meetingState = .recording
         let metrics = StressMetrics()
         Self.report("[meeting-stress] preparing cached local model")
-        await Transcriber.shared.beginMeeting(engine: "whisper")
+        await Transcriber.shared.beginMeeting(engine: engine)
         let session = MeetingTranscriptionSession(
             release: { await Transcriber.shared.endMeeting() },
             decode: { samples, offset in
-                try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: "whisper")
+                try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: engine)
             }, onUpdate: { result in
                 await MainActor.run {
                     app.liveMeetingTurns = result.turns

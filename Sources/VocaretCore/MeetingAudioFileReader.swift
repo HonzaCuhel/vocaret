@@ -6,27 +6,31 @@ final class MeetingAudioFileReader {
     private let file: AVAudioFile
     private let converter: AVAudioConverter
     private let input: AVAudioPCMBuffer
-    private let outputFormat: AVAudioFormat
+    private let output: AVAudioPCMBuffer
+    let startTime: Double
 
-    init(url: URL) throws {
+    init(url: URL, startingAt seconds: Double = 0) throws {
         file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let rate = file.processingFormat.sampleRate
+        let position = seconds.isFinite ? min(Double(file.length), max(0, seconds * rate)) : 0
+        file.framePosition = AVAudioFramePosition(position)
+        startTime = Double(file.framePosition) / rate
         guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
                                          channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: file.processingFormat, to: target),
               let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat,
-                                           frameCapacity: AVAudioFrameCount(ceil(file.processingFormat.sampleRate / 4)) + 64)
+                                           frameCapacity: AVAudioFrameCount(ceil(rate / 4)) + 64),
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4_000)
         else { throw AudioCaptureError.formatUnsupported }
         self.converter = converter
         self.input = input
-        outputFormat = target
+        self.output = output
     }
 
     func next() throws -> [Float]? {
         try Task.checkCancellation()
         return try autoreleasepool {
-            guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: 4_000) else {
-                throw AudioCaptureError.formatUnsupported
-            }
+            output.frameLength = 0
             var readError: Error?
             var conversionError: NSError?
             let status = converter.convert(to: output, error: &conversionError) { [file, input] count, status in

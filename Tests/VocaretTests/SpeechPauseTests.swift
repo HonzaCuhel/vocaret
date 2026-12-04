@@ -4,7 +4,7 @@ import XCTest
 /// The early-transcription decision: it must fire on a real pause, never on a
 /// gap between words, and never hand back a transcript that missed speech.
 final class SpeechPauseTests: XCTestCase {
-    private let rate = MicRecorder.whisperSampleRate
+    private let rate = MicRecorder.transcriptionSampleRate
 
     private func speech(_ seconds: Double) -> [Float] {
         let count = Int(seconds * rate)

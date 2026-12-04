@@ -53,7 +53,7 @@ public enum SpeechPause {
 
     /// Seconds of silence at the end of `samples`, or nil when no speech has
     /// been detected at all yet.
-    public static func trailingSilence(in samples: [Float], sampleRate: Double = MicRecorder.whisperSampleRate) -> Double? {
+    public static func trailingSilence(in samples: [Float], sampleRate: Double = MicRecorder.transcriptionSampleRate) -> Double? {
         let energies = frameEnergies(samples, sampleRate: sampleRate)
         guard let threshold = speechThreshold(energies),
               let lastSpeech = energies.lastIndex(where: { $0 > threshold }) else { return nil }
@@ -67,7 +67,7 @@ public enum SpeechPause {
     public static func shouldSpeculate(
         on samples: [Float],
         alreadySpeculatedCount: Int,
-        sampleRate: Double = MicRecorder.whisperSampleRate
+        sampleRate: Double = MicRecorder.transcriptionSampleRate
     ) -> Bool {
         guard Double(samples.count) / sampleRate >= minimumSpeculationSeconds else { return false }
         guard samples.count > alreadySpeculatedCount else { return false }
@@ -136,7 +136,7 @@ public enum SpeechPause {
     public static func covers(
         _ speculatedCount: Int,
         of finalSamples: [Float],
-        sampleRate: Double = MicRecorder.whisperSampleRate
+        sampleRate: Double = MicRecorder.transcriptionSampleRate
     ) -> Bool {
         guard speculatedCount >= 0, finalSamples.count >= speculatedCount else { return false }
         if speculatedCount == finalSamples.count { return true }

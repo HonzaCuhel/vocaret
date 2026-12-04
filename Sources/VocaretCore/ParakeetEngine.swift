@@ -3,14 +3,16 @@ import Foundation
 
 /// NVIDIA Parakeet-TDT-0.6B-v3 via FluidAudio (Core ML, Neural Engine).
 ///
-/// Optional, non-default engine. Faster than Whisper large-v3-turbo and on par
-/// for Czech on read speech (FLEURS 11.0 % vs 11.3 %), but it has NO language
-/// conditioning and a documented English-prior fallback on short or
-/// spontaneous non-English clips. Vocaret's per-utterance chunking removes the
-/// worst failure (one language of a mixed window silently dropped), which is
-/// why it is offered at all — behind a setting, for the user to benchmark.
+/// Automatically detects a supported language. Its hints filter scripts
+/// and do not limit the model to particular languages.
 public actor ParakeetEngine {
     public static let shared = ParakeetEngine()
+
+    // NVIDIA Parakeet TDT v3 model card, synchronized with the pinned Core ML model.
+    static let supportedLanguageCodes: Set<String> = [
+        "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it",
+        "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+    ]
 
     private var manager: AsrManager?
     private var loadTask: Task<AsrManager, Error>?

@@ -1,5 +1,4 @@
 import AppKit
-import WhisperKit
 
 /// Entry point invoked by the executable target.
 public enum VocaretMain {
@@ -92,8 +91,8 @@ public enum VocaretMain {
             do {
                 await Transcriber.shared.preload()
                 for path in paths {
-                let samples = try AudioProcessor.loadAudioAsFloatArray(fromPath: path)
-                let seconds = Double(samples.count) / MicRecorder.whisperSampleRate
+                let samples = try MeetingAudioFileReader.readSamples(from: URL(fileURLWithPath: path))
+                let seconds = Double(samples.count) / MicRecorder.transcriptionSampleRate
                 let cleanup = SettingsStore.shared.cleanDictation
                 let cleanupModel = SettingsStore.shared.dictationCleanupModel
                 FileHandle.standardError.write(Data(String(
@@ -103,14 +102,14 @@ public enum VocaretMain {
                 // had been spoken live? Replays the buffer in 250 ms steps.
                 var firedAt: [Double] = []
                 var speculated = 0
-                var step = Int(0.25 * MicRecorder.whisperSampleRate)
+                var step = Int(0.25 * MicRecorder.transcriptionSampleRate)
                 if step < 1 { step = 1 }
                 var cursor = step
                 while cursor < samples.count {
                     let prefix = Array(samples[0..<cursor])
                     if SpeechPause.shouldSpeculate(on: prefix, alreadySpeculatedCount: speculated) {
                         speculated = prefix.count
-                        firedAt.append(Double(cursor) / MicRecorder.whisperSampleRate)
+                        firedAt.append(Double(cursor) / MicRecorder.transcriptionSampleRate)
                     }
                     cursor += step
                 }

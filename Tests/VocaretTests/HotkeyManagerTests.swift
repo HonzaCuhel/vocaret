@@ -66,6 +66,60 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertEqual(gesture.heldDuration(at: GetCurrentEventTime()), 0.1, accuracy: 0.001)
     }
 
+    @MainActor
+    func testFailedReplacementKeepsThePreviousGlobalShortcut() async throws {
+        let id: UInt32 = 10_004
+        let occupiedID: UInt32 = 10_005
+        let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        var previousPresses = 0
+        try HotkeyManager.shared.register(id: id, keyCode: UInt32(kVK_F19), modifiers: modifiers) {
+            previousPresses += 1
+        }
+        defer { HotkeyManager.shared.unregister(id: id) }
+        try HotkeyManager.shared.register(id: occupiedID, keyCode: UInt32(kVK_F18), modifiers: modifiers) {}
+        defer { HotkeyManager.shared.unregister(id: occupiedID) }
+
+        XCTAssertThrowsError(try HotkeyManager.shared.register(
+            id: id, keyCode: UInt32(kVK_F18), modifiers: modifiers, handler: { XCTFail("Conflicting chord activated") }
+        ))
+        try sendHotkeyEvent(id: id, released: false)
+        await drainMainQueue()
+        XCTAssertEqual(previousPresses, 1)
+    }
+
+    @MainActor
+    func testRecordingAnExistingShortcutSuppressesTheWholePress() async throws {
+        let manager = HotkeyManager.shared
+        let id = HotkeyID.dictation
+        let modifiers = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        var captures = 0
+        var presses = 0
+        var releases = 0
+        try manager.register(id: id, keyCode: UInt32(kVK_F20), modifiers: modifiers,
+            handler: { presses += 1 }, onRelease: { releases += 1 })
+        defer {
+            manager.shortcutRecorder = nil
+            manager.unregister(id: id)
+        }
+        manager.shortcutRecorder = (UUID(), { chord in
+            XCTAssertEqual(chord, ShortcutChord(keyCode: UInt32(kVK_F20), modifiers: modifiers))
+            captures += 1
+            manager.shortcutRecorder = nil
+            return true
+        }, {})
+        try sendHotkeyEvent(id: id, released: false)
+        try sendHotkeyEvent(id: id, released: false)
+        try sendHotkeyEvent(id: id, released: true)
+        await drainMainQueue()
+        XCTAssertEqual(captures, 1)
+        XCTAssertEqual(presses, 0)
+        XCTAssertEqual(releases, 0)
+
+        try sendHotkeyEvent(id: id, released: false)
+        await drainMainQueue()
+        XCTAssertEqual(presses, 1)
+    }
+
     func testLongHoldIgnoresRepeatedPressesAndFalseReleases() {
         var state = HotkeyPressState()
         XCTAssertTrue(state.press(keyIsDown: true, at: 0))

@@ -2,7 +2,6 @@ import AppKit
 import AVFoundation
 import Foundation
 import SwiftUI
-import WhisperKit
 
 /// Hidden headless verification modes that exercise the *real* runtime paths
 /// (mic capture, system-audio tap, LLM client, hotkeys, paste) without a
@@ -131,8 +130,8 @@ public enum SelfTest {
         let samples = recorder.stop()
 
         let peak = samples.map { abs($0) }.max() ?? 0
-        emit("[mic] captured \(samples.count) samples = \(String(format: "%.1f", Double(samples.count) / MicRecorder.whisperSampleRate))s, peak amplitude \(String(format: "%.3f", peak))")
-        guard samples.count > Int(MicRecorder.whisperSampleRate * seconds * 0.5) else {
+        emit("[mic] captured \(samples.count) samples = \(String(format: "%.1f", Double(samples.count) / MicRecorder.transcriptionSampleRate))s, peak amplitude \(String(format: "%.3f", peak))")
+        guard samples.count > Int(MicRecorder.transcriptionSampleRate * seconds * 0.5) else {
             fail("[mic] far fewer samples than expected — converter/tap path broken")
             return
         }
@@ -149,7 +148,7 @@ public enum SelfTest {
         }
     }
 
-    /// System-audio process tap → WAV → Whisper (the "Them" side of meetings).
+    /// System-audio process tap → WAV → local transcription (the "Them" side of meetings).
     @MainActor
     static func tapTest(seconds: Double) async {
         guard #available(macOS 14.4, *) else {
@@ -225,6 +224,8 @@ public enum SelfTest {
         **Them [00:00:08]:** OK, I can finish the data section by Thursday.
         **Me [00:00:14]:** Super, já udělám úvod a závěr.
         """
+        // Match the app's capture lifecycle: give notes a fresh, smaller server.
+        await LLMCleaner.shared.releaseIdleServerForMeeting()
         let structured = await LLMCleaner.shared.structureMeeting(markdownTranscript: transcript) ?? ""
         emit("[llm] STRUCTURED MEETING:\n\(structured)")
         check(structured.contains("## Summary") || structured.contains("## Shrnutí") || structured.contains("Summary"), "[llm] meeting output has a summary section")
@@ -238,25 +239,26 @@ public enum SelfTest {
                 ? "**Me [00:\(t)]:** Bod \(i): probíráme rozpočet na příští kvartál a potřebujeme schválit navýšení o deset procent, protože náklady na infrastrukturu rostou rychleji, než jsme čekali.\n\n"
                 : "**Them [00:\(t)]:** Point \(i): I agree in principle, but finance needs a written justification by next Wednesday, and someone has to update the forecast spreadsheet before the board call.\n\n"
         }
-        let sliceCount = LLMCleaner.slices(long, maxTokens: LLMCleaner.maxTranscriptTokensPerRequest).count
-        emit("[llm] long transcript ~\(LLMCleaner.estimatedTokens(long)) est. tokens → \(sliceCount) slice(s)")
         let started2 = Date()
-        let longNotes = await LLMCleaner.shared.structureMeeting(markdownTranscript: long) ?? ""
+        let result = await MeetingNotesGenerator.shared.generate(markdownTranscript: long, provider: .local)
+        await LLMCleaner.shared.finishMeetingNotes()
+        let longNotes = result.markdown ?? ""
+        emit("[llm] \(long.utf8.count) transcript bytes · \(result.completedParts)/\(result.totalParts) parts completed")
         emit("[llm] long-meeting structuring took \(String(format: "%.1f", Date().timeIntervalSince(started2)))s:\n\(longNotes.prefix(1200))")
-        check(sliceCount >= 2, "[llm] long transcript was sliced")
-        check(!longNotes.isEmpty && longNotes.contains("Summary"), "[llm] long-meeting notes produced with a summary")
-        check(!longNotes.contains("context limit reached"), "[llm] long-meeting notes not truncated")
+        check(result.totalParts >= 2, "[llm] long transcript was sliced")
+        check(result.isComplete && longNotes.contains("Summary"), "[llm] all parts merged into complete notes with a summary")
+
     }
 
     /// Real local inference with synthetic audio streamed at capture cadence.
     /// No microphone, system tap, cloud request, cleanup model, or audio playback.
     @MainActor
     static func meetingStreamTest() async {
-        let model = SettingsStore.shared.whisperModel
-        let folder = SettingsStore.shared.modelsDir
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml/\(model)/TextDecoder.mlmodelc")
-        guard FileManager.default.fileExists(atPath: folder.path) else {
-            fail("[meeting-stream] selected Whisper model is not cached; test will not download it")
+        let settings = SettingsStore.shared
+        let engine = "nemotron"
+        guard case .nemotron = Transcriber.configuredDecoder(for: engine),
+              NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
+            fail("[meeting-stream] select a supported language and cache Nemotron before this test")
             return
         }
         do {
@@ -271,13 +273,13 @@ public enum SelfTest {
                 fail("[meeting-stream] could not synthesize fixture")
                 return
             }
-            let speech = try AudioProcessor.loadAudioAsFloatArray(fromPath: fixture.path)
+            let speech = try MeetingAudioFileReader.readSamples(from: fixture)
             emit("[meeting-stream] preparing cached local model…")
-            await Transcriber.shared.beginMeeting(engine: "whisper")
+            await Transcriber.shared.beginMeeting(engine: engine)
             var updatesBeforeStop = 0
             let session = MeetingTranscriptionSession(
                 decode: { samples, offset in
-                    try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: "whisper")
+                    try await Transcriber.shared.transcribeMeetingChunk(samples: samples, offset: offset, engine: engine)
                 }, onUpdate: { result in
                     await MainActor.run { updatesBeforeStop += 1 }
                     emit("[meeting-stream] live update: \(result.mine.count) mic / \(result.theirs.count) system segments")
@@ -310,19 +312,10 @@ public enum SelfTest {
     static func liveMeetingCaptureTest(seconds: Double) async {
         guard #available(macOS 14.4, *) else { fail("[meeting-live] needs macOS 14.4"); return }
         let settings = SettingsStore.shared
-        let engine = settings.asrEngine == "nemotron" ? "nemotron" : "whisper"
-        let cachedModel: String
-        if engine == "nemotron" {
-            guard NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil else {
-                fail("[meeting-live] select a Nemotron-supported language configuration")
-                return
-            }
-            cachedModel = "nemotron-labs-unified-asr/coreml"
-        } else {
-            cachedModel = "models/argmaxinc/whisperkit-coreml/\(settings.whisperModel)/TextDecoder.mlmodelc"
-        }
-        guard FileManager.default.fileExists(atPath: settings.modelsDir.appendingPathComponent(cachedModel).path) else {
-            fail("[meeting-live] selected local model is not cached; test will not download it")
+        let engine = "nemotron"
+        guard case .nemotron = Transcriber.configuredDecoder(for: engine),
+              NemotronEngine.hasCachedModel(in: settings.modelsDir) else {
+            fail("[meeting-live] select a supported language and cache Nemotron before this test")
             return
         }
         emit("[meeting-live] requesting microphone permission…")
@@ -675,7 +668,11 @@ public enum SelfTest {
     static func hudTest() async {
         let originalShowHUD = SettingsStore.shared.showHUD
         SettingsStore.shared.showHUD = true
-        defer { SettingsStore.shared.showHUD = originalShowHUD }
+        HUD.shared.model.stopRecording = { HUD.shared.beginTranscribing(status: L("Transcribing"), hint: "") }
+        defer {
+            HUD.shared.model.stopRecording = nil
+            SettingsStore.shared.showHUD = originalShowHUD
+        }
         let dir = (outputURL?.deletingLastPathComponent() ?? FileManager.default.temporaryDirectory)
         HUD.shared.beginDictation(status: L("Preparing microphone…"), hint: L("Esc cancels"))
         check(HUD.shared.isPanelVisible, "[hud] hotkey immediately shows compact feedback")
@@ -720,6 +717,13 @@ public enum SelfTest {
         HUD.shared.updatePartial("A new meeting caption.")
         check(HUD.shared.panelSize.width <= RecorderTranscriptPresentation.panelWidth, "[hud] meeting uses the same compact panel")
         check(HUD.shared.model.partialText == "A new meeting caption.", "[hud] meeting caption stays visible")
+        SettingsStore.shared.showHUD = false
+        HUD.shared.setMeetingPanelVisible(false)
+        check(!HUD.shared.isPanelVisible, "[hud] meeting panel can be hidden during capture")
+        SettingsStore.shared.showHUD = true
+        HUD.shared.setMeetingPanelVisible(true)
+        check(HUD.shared.isPanelVisible && HUD.shared.model.partialText == "A new meeting caption.",
+              "[hud] showing the meeting panel restores the active transcript")
         HUD.shared.hide()
     }
 

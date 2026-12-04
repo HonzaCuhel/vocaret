@@ -27,15 +27,13 @@ actor NemotronEngine {
     ]
     private static let streamingEncoder = "nemotron_unified_encoder_streaming_70_2_5_int8.mlmodelc"
 
-    /// An explicit list of multiple languages is a hard restriction. Nemotron's
-    /// automatic prompt cannot enforce that list, so keep it on Whisper.
+    /// A single language can condition Nemotron. For several supported
+    /// languages it detects automatically, since it cannot enforce a list.
     static func language(selected: String, allowed: [String]) -> NemotronUnifiedLanguage? {
         if selected != "auto" { return NemotronUnifiedLanguage(rawValue: selected) }
-        switch allowed.count {
-        case 0: return .auto
-        case 1: return NemotronUnifiedLanguage(rawValue: allowed[0])
-        default: return nil
-        }
+        guard allowed.allSatisfy({ NemotronUnifiedLanguage(rawValue: $0) != nil }) else { return nil }
+        if allowed.count == 1 { return NemotronUnifiedLanguage(rawValue: allowed[0]) }
+        return .auto
     }
 
     static func hasCachedModel(in modelsDirectory: URL) -> Bool {
@@ -117,7 +115,7 @@ actor NemotronEngine {
         partial: @Sendable (String) async -> Void
     ) async throws -> String? {
         guard streamingLanguage == language, let streamingManager, !streamingInUse else { return nil }
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: MicRecorder.whisperSampleRate,
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: MicRecorder.transcriptionSampleRate,
                                          channels: 1, interleaved: false),
               let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(LiveAudioChunkBuffer.packetSamples))
         else { return nil }
@@ -126,7 +124,7 @@ actor NemotronEngine {
         try await streamingManager.reset()
 
         // RMS is measured on complete packets, so allow one packet at the edge of a pause.
-        let pauseSamples = Int(UtteranceChunker().mergeGapSeconds * MicRecorder.whisperSampleRate)
+        let pauseSamples = Int(UtteranceChunker().mergeGapSeconds * MicRecorder.transcriptionSampleRate)
             - LiveAudioChunkBuffer.packetSamples
         var quietSamples = 0
         var peakEnergy: Float = 0

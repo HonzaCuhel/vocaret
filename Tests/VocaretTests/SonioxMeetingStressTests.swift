@@ -7,10 +7,14 @@ import XCTest
 /// diarization accumulator and UI, without a key, socket or paid request.
 @MainActor
 final class SonioxMeetingStressTests: XCTestCase {
-    func testTenMinuteSonioxReplayWithLiveUI() async throws {
-        guard ProcessInfo.processInfo.environment["VOCARET_SONIOX_STRESS_TEST"] == "1" else {
-            throw XCTSkip("Opt-in ten-minute Soniox protocol/UI replay; no API calls")
+    func testLongSonioxReplayWithLiveUI() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["VOCARET_SONIOX_STRESS_TEST"] == "1" else {
+            throw XCTSkip("Opt-in Soniox protocol/UI replay; no API calls")
         }
+        let duration = Int(environment["VOCARET_SONIOX_STRESS_SECONDS"] ?? "") ?? 600
+        let packetDelay = Int(environment["VOCARET_SONIOX_STRESS_PACKET_MS"] ?? "") ?? 60
+        let packets = duration * 4
         let settings = SettingsStore.shared
         let app = AppModel.shared
         let savedHUD = settings.showHUD
@@ -29,8 +33,8 @@ final class SonioxMeetingStressTests: XCTestCase {
         let configuration = SonioxConfiguration(apiKey: "synthetic-only", region: .eu,
             languageHints: [], terms: [], enableSpeakerDiarization: true)
         let session = SonioxMeetingSession(
-            microphone: SonioxTranscriber(configuration: configuration, transport: ReplaySonioxTransport()),
-            system: SonioxTranscriber(configuration: configuration, transport: ReplaySonioxTransport())
+            microphone: SonioxMeetingSession.makeStream(configuration: configuration, transport: ReplaySonioxTransport()),
+            system: SonioxMeetingSession.makeStream(configuration: configuration, transport: ReplaySonioxTransport())
         ) { result in
             await MainActor.run {
                 let turns = result.turns
@@ -52,11 +56,11 @@ final class SonioxMeetingStressTests: XCTestCase {
         }
         defer { heartbeat.cancel() }
         let packet = [Float](repeating: 0.125, count: 4_000)
-        for index in 1...2_400 {
+        for index in 1...packets {
             session.append(packet, speaker: .me)
             session.append(packet, speaker: .them)
-            try await Task.sleep(for: .milliseconds(60))
-            if index % 240 == 0 {
+            try await Task.sleep(for: .milliseconds(packetDelay))
+            if index % 240 == 0, index <= 240 || index % 1_200 == 0 || index == packets {
                 var info = proc_taskinfo()
                 _ = proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size))
                 Self.report("[soniox-replay] audio_seconds=\(index / 4) rss_bytes=\(info.pti_resident_size) updates=\(metrics.updates) turns=\(app.liveMeetingTurns.count)")
@@ -66,9 +70,13 @@ final class SonioxMeetingStressTests: XCTestCase {
         XCTAssertFalse(result.needsRecovery)
         XCTAssertGreaterThan(result.mine.count, 10)
         XCTAssertGreaterThan(result.theirs.count, 10)
-        XCTAssertGreaterThan(result.mine.last?.end ?? 0, 599)
-        XCTAssertGreaterThan(result.theirs.last?.end ?? 0, 599)
-        XCTAssertGreaterThan(metrics.updates, 1_000)
+        XCTAssertEqual((result.mine.last?.end ?? 0) - (result.trackOffsets[.me] ?? 0), Double(duration), accuracy: 0.01)
+        XCTAssertEqual((result.theirs.last?.end ?? 0) - (result.trackOffsets[.them] ?? 0), Double(duration), accuracy: 0.01)
+        XCTAssertEqual(result.mine.reduce(0) { $0 + $1.text.split(separator: " ").count }, packets)
+        XCTAssertEqual(result.theirs.reduce(0) { $0 + $1.text.split(separator: " ").count }, packets)
+        let expectedUpdates = Double(packets * packetDelay) / 250 * 2
+        XCTAssertLessThan(Double(metrics.updates), expectedUpdates * 1.5 + 20)
+        XCTAssertGreaterThan(metrics.updates, 2)
         XCTAssertTrue(HUD.shared.isPanelVisible)
         Self.report("[soniox-replay] finished updates=\(metrics.updates) maximum_main_actor_gap=\(metrics.maximumHeartbeatGap)")
     }
@@ -97,8 +105,8 @@ private actor ReplaySonioxTransport: SonioxTransport {
         guard !closed else { throw CancellationError() }
         switch frame {
         case .text(let text):
-            if text == #"{"type":"finalize"}"# {
-                enqueue(try JSONSerialization.data(withJSONObject: ["tokens": [["text": "<fin>", "is_final": true]]]))
+            if text.isEmpty {
+                enqueue(try JSONSerialization.data(withJSONObject: ["finished": true, "final_audio_proc_ms": samples / 16]))
             }
         case .binary(let data):
             // Do not generate another word for the client's final silence pad.

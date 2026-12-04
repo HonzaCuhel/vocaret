@@ -5,12 +5,15 @@ import Foundation
 public enum L10n {
     /// Resolved UI language: "cs" or "en".
     public static var languageCode: String {
-        switch SettingsStore.shared.uiLanguage {
-        case "cs": return "cs"
-        case "en": return "en"
+        resolvedLanguageCode(setting: SettingsStore.shared.uiLanguage, preferredLanguage: Locale.preferredLanguages.first)
+    }
+
+    static func resolvedLanguageCode(setting: String, preferredLanguage: String?) -> String {
+        switch setting {
+        case "cs", "en": return setting
         default:
-            let preferred = Locale.preferredLanguages.first ?? "en"
-            return preferred.hasPrefix("cs") ? "cs" : "en"
+            let language = preferredLanguage.flatMap { Locale(identifier: $0).language.languageCode?.identifier }
+            return language == "cs" ? "cs" : "en"
         }
     }
 
@@ -19,7 +22,7 @@ public enum L10n {
         return cs[english] ?? english
     }
 
-    /// Whisper language codes offered for auto-detection, with native names.
+    /// Speech language codes offered in Settings, with native names.
     public static let detectableLanguages: [(code: String, name: String)] = [
         ("cs", "Čeština"), ("en", "English"), ("sk", "Slovenčina"), ("de", "Deutsch"),
         ("pl", "Polski"), ("fr", "Français"), ("es", "Español"), ("it", "Italiano"),
@@ -29,7 +32,13 @@ public enum L10n {
     static let cs: [String: String] = [
         "Dictation and meeting audio go to Soniox. Enabled AI formatting and meeting notes send transcript text to OpenAI. Saved history remains on this Mac.": "Zvuk diktování a meetingů jde do Sonioxu. Zapnuté AI formátování a poznámky z meetingů posílají text do OpenAI. Uložená historie zůstává na tomto Macu.",
         "Dictation and meeting audio go to your selected Soniox region. Saved history and local AI notes remain on this Mac.": "Zvuk diktování a meetingů jde do vybraného regionu Sonioxu. Uložená historie a lokální AI poznámky zůstávají na tomto Macu.",
-        "Live local dictation in 25 European languages. Downloads about 600 MB. Unsupported languages and multi-language restrictions use Whisper.": "Živý místní přepis ve 25 evropských jazycích. Jednorázově stáhne přibližně 600 MB. Nepodporované jazyky a omezení na více jazyků používají Whisper.",
+        "Live dictation on this Mac in 25 European languages. Downloads the model on first use.": "Živý přepis na tomto Macu ve 25 evropských jazycích. Model se stáhne při prvním použití.",
+        "The selected languages are unavailable on this Mac. Choose a supported language in Settings.": "Zvolené jazyky nejsou pro místní přepis dostupné. V Nastavení vyber podporovaný jazyk.",
+        "Detects any language supported by the speech engine.": "Rozpoznává všechny jazyky podporované přepisem.",
+        "Soniox uses the selected languages as strict recognition hints.": "Soniox používá vybrané jazyky jako striktní vodítka pro rozpoznávání.",
+        "Parakeet detects languages automatically. A single selection can help distinguish scripts.": "Parakeet rozpoznává jazyky automaticky. Výběr jednoho pomáhá rozlišit druhy písma.",
+        "Nemotron uses the selected language.": "Nemotron používá vybraný jazyk.",
+        "Nemotron detects among all supported languages. Select one language to limit detection.": "Nemotron rozpoznává všechny podporované jazyky. Rozpoznávání omezíš výběrem jediného jazyka.",
         "Listening…": "Poslouchám…",
         "Microphone stopped · Press to insert captured speech": "Mikrofon se zastavil · Stisknutím vložíte zachycený text",
         "Meeting notes model": "Model pro poznámky z meetingu",
@@ -161,6 +170,15 @@ public enum L10n {
         "No meeting selected": "Není vybraná schůzka", "Refresh": "Obnovit", "Open folder": "Otevřít složku",
         // Coach
         "Speaking coach": "Řečový kouč",
+        "Two weeks of dictation, analyzed on this Mac.": "Dva týdny diktování. Analýza probíhá na tomto Macu.",
+        "Your next tip": "Tip pro příští diktování",
+        "Analysis details": "Podrobnosti analýzy",
+        "Updating tip…": "Aktualizuji tip…",
+        "The local model did not return a personalized tip.": "Místní model nevrátil osobní tip.",
+        "For personalized tips, install the optional local model with scripts/setup_llm.sh.": "Osobní tipy zpřístupníš instalací volitelného místního modelu pomocí scripts/setup_llm.sh.",
+        "Czech edition": "České vydání",
+        "Dictations": "Diktáty",
+        "Words": "Slova",
         "Reads your last two weeks of dictation — on this Mac only — and tells you what to work on.": "Přečte tvoje diktáty z posledních dvou týdnů — jen na tomto Macu — a řekne, na čem zapracovat.",
         "Analyze my speaking": "Analyzuj můj projev", "Analyze again": "Analyzovat znovu", "Analyzing…": "Analyzuji…",
         "What I noticed": "Čeho jsem si všiml", "Your coach says": "Kouč říká", "Worth reading": "Stojí za přečtení",
@@ -170,9 +188,24 @@ public enum L10n {
         "Picked for you from a curated list, based on the measurements above.": "Vybráno pro tebe z kurátorovaného seznamu podle měření výše.",
         "General picks — nothing in the measurements stood out yet. Dictate more and the list adapts.": "Obecné tipy — v měření zatím nic nevyčnívá. Diktuj víc a seznam se přizpůsobí.",
         // Settings
+        "Settings categories": "Kategorie nastavení",
+        "General": "Obecné", "Privacy": "Soukromí",
+        "Hold to talk": "Podržet a mluvit", "Spoken language": "Jazyk řeči",
+        "European Union": "Evropská unie", "United States": "Spojené státy",
+        "Soniox usage": "Využití Sonioxu", "Soniox privacy": "Soukromí v Sonioxu",
+        "Model options": "Možnosti modelu", "Meeting notes": "Poznámky ze schůzek",
+        "Keep the speech model loaded (faster, uses more memory)": "Ponechat model v paměti (rychlejší, spotřebuje více paměti)",
+        "Storage locations": "Umístění souborů",
+        "Settings…": "Nastavení…", "More": "Další", "Stop recording": "Zastavit nahrávání",
         "Shortcuts": "Zkratky", "Dictation": "Diktování", "Meeting": "Schůzka", "Change": "Změnit", "Cancel": "Zrušit", "Press a shortcut…": "Stiskni zkratku…",
         "Hold to talk (release inserts); a quick tap toggles": "Podrž a mluv (puštění vloží); krátký ťuk přepíná",
-        "Changes to shortcuts apply after you restart Vocaret.": "Změny zkratek se projeví po restartu Vocaretu.",
+        "Dictation shortcut": "Zkratka pro diktování", "Change…": "Změnit…", "Reset to default": "Obnovit výchozí",
+        "Press a key with Control, Option, or Command. Escape cancels.": "Stiskni klávesu s Control, Option nebo Command. Esc změnu zruší.",
+        "Finish the current recording before changing a shortcut.": "Před změnou zkratky dokonči probíhající nahrávání.",
+        "Vocaret already uses this shortcut for another action.": "Vocaret už tuto zkratku používá pro jinou akci.",
+        "This shortcut is reserved for a macOS command.": "Tato zkratka je vyhrazená pro příkaz macOS.",
+        "This shortcut is unavailable. Try a different combination.": "Tato zkratka není dostupná. Zkus jinou kombinaci.",
+        "Shortcut unavailable. Set a new one in Settings.": "Zkratka není dostupná. V Nastavení vyber novou.",
         "Language": "Jazyk", "Transcribe": "Přepisovat", "Auto-detect": "Automaticky",
         "Auto-detect chooses between:": "Automatická detekce vybírá mezi:",
         "Transcription": "Přepis", "Interface": "Rozhraní", "Detection languages": "Jazyky pro rozpoznání",
@@ -192,8 +225,6 @@ public enum L10n {
         "Audio is sent to Soniox only while this engine is selected. Use a key from the matching region. Your key is stored in protected storage on this Mac. If the cloud connection fails, Vocaret retries with the complete local recording.": "Zvuk se odesílá do Sonioxu pouze při výběru tohoto rozpoznávače. Použij klíč pro odpovídající oblast. Klíč je uložen v chráněném úložišti na tomto Macu. Pokud cloudové spojení selže, Vocaret použije kompletní lokální nahrávku.",
         "Live dictation audio is sent to your selected Soniox region. History, meetings, and local cleanup remain on this Mac.": "Zvuk živého diktování se odesílá do vybrané oblasti Sonioxu. Historie, schůzky a lokální úpravy zůstávají na tomto Macu.",
         "Local speech engines keep audio on this Mac. See PRIVACY.md for the exact details.": "Lokální rozpoznávače ponechávají zvuk na tomto Macu. Podrobnosti najdeš v PRIVACY.md.",
-        "Measured on Czech dictations: same text as Whisper on plain Czech, but it mishears English terms inside Czech speech (\"pull request\", \"Slack\"). Downloads ~500 MB on first use.": "Změřeno na českých diktátech: na čisté češtině dává stejný text jako Whisper, ale komolí anglické termíny v české řeči („pull request“, „Slack“). Při prvním použití stáhne ~500 MB.",
-        "A new model downloads on next launch. Smaller models are much worse at Czech.": "Nový model se stáhne při příštím spuštění. Menší modely jsou v češtině výrazně horší.",
         "AI cleanup": "AI úprava", "Clean dictation with AI": "Upravit diktát pomocí AI",
         "Dictation formatter": "Formátování diktátu", "Local Qwen3 4B": "Lokální Qwen3 4B",
         "Dictation: GPT-5.4 nano. Meeting notes: GPT-5 nano. Only text is sent to OpenAI.": "Diktování: GPT-5.4 nano. Poznámky z meetingů: GPT-5 nano. Do OpenAI se posílá pouze text.",
@@ -221,8 +252,6 @@ public enum L10n {
         "Cleaning with local AI…": "Upravuji lokální AI…", "Cloud unavailable · Local fallback": "Cloud nedostupný · lokální dokončení",
         "Cloud unavailable · Recording continues locally": "Cloud nedostupný · nahrávání pokračuje lokálně",
         "All supported languages": "Všechny podporované jazyky",
-        "No language restriction. German and other supported languages are detected automatically.": "Bez omezení jazyků. Němčina i další podporované jazyky se rozpoznávají automaticky.",
-        "Only the selected languages are used for detection.": "Rozpoznávání je omezené na vybrané jazyky.",
         "Formatting unavailable · Unformatted dictation saved": "AI úprava nedostupná · uložen neupravený diktát",
         "Formatting failed · Unformatted dictation saved": "AI úprava selhala · uložen neupravený diktát",
         "Formatting with GPT-5.4 nano…": "Formátuji pomocí GPT-5.4 nano…",
@@ -263,8 +292,6 @@ public enum L10n {
         "Available when running the built Vocaret.app (scripts/build_app.sh).": "Dostupné při spuštění sestavené Vocaret.app (scripts/build_app.sh).",
         "macOS is waiting for your approval in System Settings → General → Login Items.": "macOS čeká na tvé schválení v Nastavení systému → Obecné → Položky přihlášení.",
         "Open…": "Otevřít…", "distinct words per 100": "různých slov ze 100",
-        "is already the meeting shortcut — choose a different one.": "už je zkratka pro schůzky — zvol jinou.",
-        "is already the dictation shortcut — choose a different one.": "už je zkratka pro diktování — zvol jinou.",
     ]
 }
 

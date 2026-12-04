@@ -72,6 +72,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     private let audioSendTimeout: Duration
     private let endStreamOnFinish: Bool
     private let finalizationTimeout: Duration
+    private let diarizationPublishInterval: Duration
     private let sleep: SonioxSleep
 
     private var state: State = .idle
@@ -88,6 +89,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     private var lastPublishedDiarization: [SonioxDiarizedSegment] = []
     private var receiveTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
+    private var diarizationPublishTask: Task<Void, Never>?
+    private var diarizationRevision = 0
     private var finishContinuation: CheckedContinuation<String, Error>?
     private var terminalResult: Result<String, SonioxTranscriberError>?
     private var closingTask: Task<Void, Never>?
@@ -99,6 +102,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         audioSendTimeout: Duration = .seconds(10),
         endStreamOnFinish: Bool = false,
         finalizationTimeout: Duration = .seconds(5),
+        diarizationPublishInterval: Duration = .zero,
         sleep: @escaping SonioxSleep = { duration in
             try await ContinuousClock().sleep(for: duration)
         }
@@ -110,6 +114,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         self.audioSendTimeout = audioSendTimeout
         self.endStreamOnFinish = endStreamOnFinish
         self.finalizationTimeout = finalizationTimeout
+        self.diarizationPublishInterval = diarizationPublishInterval
         self.sleep = sleep
     }
 
@@ -242,6 +247,11 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         diarization.finalizedSegments
     }
 
+    func recoveryStart() -> Double? {
+        guard finalAudioMS > 0, sentSamples > 0 else { return nil }
+        return min(Double(finalAudioMS) / 1_000, Double(sentSamples) / Double(SonioxConfiguration.sampleRate))
+    }
+
     private func finishWhileActive() async throws -> String {
         guard state == .running else {
             if let terminalResult {
@@ -332,17 +342,18 @@ actor SonioxTranscriber: LiveTranscriptionSession {
             processedAudioMS = response.processedAudioMS ?? processedAudioMS
             if let final = response.finalAudioMS { finalAudioMS = max(final, finalAudioMS) }
             if response.finished { receivedEndOfStream = true }
-            let update = accumulator.consume(response)
+            let update = accumulator.consume(response, renderText: diarizationPublishInterval == .zero || state == .finishing)
             // Acknowledgments only complete a stream after our own stop.
             // Capture this before callbacks, which can reenter the actor.
             let acknowledged = endStreamOnFinish ? response.finished : update.didFinalize
             let shouldComplete = acknowledged && state == .finishing
             if configuration.enableSpeakerDiarization {
                 diarization.consume(response)
-                let segments = diarization.visibleSegments
-                if segments != lastPublishedDiarization {
-                    lastPublishedDiarization = segments
-                    await onDiarizedSegments?(segments)
+                diarizationRevision &+= 1
+                if diarizationPublishInterval == .zero {
+                    await publishDiarization()
+                } else if !shouldComplete {
+                    scheduleDiarizationPublish()
                 }
             }
             if !update.visibleText.isEmpty,
@@ -360,6 +371,27 @@ actor SonioxTranscriber: LiveTranscriptionSession {
                 return
             }
         }
+    }
+
+    private func scheduleDiarizationPublish() {
+        guard diarizationPublishTask == nil, onDiarizedSegments != nil else { return }
+        diarizationPublishTask = Task { [weak self, diarizationPublishInterval] in
+            do { try await Task.sleep(for: diarizationPublishInterval) } catch { return }
+            await self?.publishDiarization()
+        }
+    }
+
+    private func publishDiarization() async {
+        let revision = diarizationRevision
+        defer {
+            diarizationPublishTask = nil
+            if revision != diarizationRevision { scheduleDiarizationPublish() }
+        }
+        guard !Task.isCancelled, let onDiarizedSegments else { return }
+        let segments = diarization.visibleSegments
+        guard segments != lastPublishedDiarization else { return }
+        lastPublishedDiarization = segments
+        await onDiarizedSegments(segments)
     }
 
     private func finalizationDidTimeOut() async {
@@ -387,6 +419,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         state = .terminal
         timeoutTask?.cancel()
         timeoutTask = nil
+        diarizationPublishTask?.cancel()
+        diarizationPublishTask = nil
         receiveTask?.cancel()
         receiveTask = nil
         onPartial = nil

@@ -1,32 +1,29 @@
 import Foundation
 import FluidAudio
-import WhisperKit
 
-/// Serialized wrapper around WhisperKit. Loads the configured model once
-/// (falling back to a smaller one on failure), keeps it warm, and exposes
-/// simple string/segment transcription for the rest of the app.
-public enum TranscriberError: Error { case engineNotLoaded }
+public enum TranscriberError: LocalizedError {
+    case unsupportedLanguage
 
+    public var errorDescription: String? {
+        L("The selected languages are unavailable on this Mac. Choose a supported language in Settings.")
+    }
+}
+
+/// Coordinates local speech models for dictation and meetings.
 public actor Transcriber {
     public static let shared = Transcriber()
 
-    private var whisper: WhisperKit?
     /// Language of the most recent decode, for callers that want to know what
     /// they are looking at (the vocabulary corrector treats a word differently
     /// inside a Czech sentence than inside an English one).
     private var _lastLanguage: String?
     public var lastLanguage: String? { _lastLanguage }
-    /// In-flight load. Actors are reentrant at every `await`, so without this
-    /// a hotkey press during the (minutes-long, first-launch) load would start
-    /// a second download/CoreML load of the same model.
-    private var loadTask: Task<WhisperKit, Error>?
     private var unloadTask: Task<Void, Never>?
     private let nemotronIdleDelay: Duration
     private var nemotronIdleTask: Task<Void, Never>?
     private var activeStreamingDictations = 0
     private var activePreparations = 0
-    /// Invalidates an in-flight load if the user switches engines while the
-    /// underlying framework is inside a cancellation-insensitive operation.
+    /// Releases only the fallback models owned by the current engine selection.
     private var modelGeneration = 0
     private var activeMeetings = 0
     private var decodeInProgress = false
@@ -58,14 +55,16 @@ public actor Transcriber {
             switch ModelLifecyclePolicy.preloadTarget(engine: SettingsStore.shared.asrEngine) {
             case .none:
                 return (try? await AsyncAPIKeyAccess.shared.load(.soniox)) != nil
-            case .whisper:
-                return whisper != nil
-            case .parakeet:
-                return await ParakeetEngine.shared.isReady
-            case .nemotron:
-                guard let language = nemotronLanguage else { return whisper != nil }
-                if await NemotronEngine.shared.streamingIsReady(language: language) { return true }
-                return await NemotronEngine.shared.isReady(language: language)
+            case .parakeet, .nemotron:
+                let settings = SettingsStore.shared
+                switch Self.decoder(for: settings.asrEngine, selected: settings.language, allowed: settings.autoLanguages) {
+                case .parakeet:
+                    return await ParakeetEngine.shared.isReady
+                case .nemotron(let language):
+                    if await NemotronEngine.shared.streamingIsReady(language: language) { return true }
+                    return await NemotronEngine.shared.isReady(language: language)
+                case nil: return false
+                }
             }
         }
     }
@@ -93,6 +92,9 @@ public actor Transcriber {
         _ buffer: LiveAudioChunkBuffer, language: NemotronUnifiedLanguage,
         partial: @Sendable (String) async -> Void
     ) async throws -> String? {
+        // A meeting already owns the batch decoder. Dictation can also use it
+        // when finished, so don't allocate its separate streaming encoder.
+        guard activeMeetings == 0 else { return nil }
         unloadTask?.cancel()
         unloadTask = nil
         cancelNemotronIdleUnload()
@@ -120,12 +122,6 @@ public actor Transcriber {
         return NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages)
     }
 
-    private var cachedCloudFallbackLanguage: NemotronUnifiedLanguage? {
-        guard let language = nemotronLanguage,
-              NemotronEngine.hasCachedModel(in: SettingsStore.shared.modelsDir) else { return nil }
-        return language
-    }
-
     func cloudFallbackIsReady() async -> Bool {
         guard let language = nemotronLanguage else { return false }
         return await NemotronEngine.shared.isReady(language: language)
@@ -134,31 +130,35 @@ public actor Transcriber {
     private func prepare(engine: String) async {
         beginPreparation()
         defer { endPreparation() }
-        switch ModelLifecyclePolicy.preloadTarget(engine: engine) {
-        case .none: return
+        guard engine != "soniox" else { return }
+        switch try? decoder(for: engine) {
         case .parakeet: await ParakeetEngine.shared.preload()
-        case .nemotron:
-            if let language = nemotronLanguage { await NemotronEngine.shared.prepare(language: language) }
-            else { _ = try? await ensureLoaded() }
-        case .whisper: _ = try? await ensureLoaded()
+        case .nemotron(let language): await NemotronEngine.shared.prepare(language: language)
+        case nil: break
         }
     }
 
-    /// Local meeting transcription/recovery keeps its model resident through
-    /// silent stretches. Soniox meetings acquire this lease only for recovery.
+    /// Keep the batch model resident through silent stretches. Soniox meetings
+    /// acquire this lease only for recovery.
     func beginMeeting(engine: String) async {
         activeMeetings += 1
         cancelNemotronIdleUnload()
         unloadTask?.cancel()
         unloadTask = nil
+        await NemotronEngine.shared.unloadStreamingIfIdle()
         await prepare(engine: engine)
     }
 
-    func endMeeting() async {
+    func endMeeting(releaseForNotes: Bool = false) async {
         activeMeetings = max(0, activeMeetings - 1)
         guard activeMeetings == 0 else { return }
-        if SettingsStore.shared.asrEngine == "soniox" { await unload(keepingNemotron: true) }
-        else { scheduleUnloadIfConfigured() }
+        if releaseForNotes && !localModelsInUse {
+            await unload()
+        } else if SettingsStore.shared.asrEngine == "soniox" {
+            await unload(keepingNemotron: true)
+        } else {
+            scheduleUnloadIfConfigured()
+        }
         scheduleNemotronIdleUnload()
     }
 
@@ -166,24 +166,20 @@ public actor Transcriber {
         await acquireDecode()
         defer { releaseDecode() }
         try Task.checkCancellation()
-        let decoder = try await decoder(for: engine)
-        return try await transcribeChunk(decoder, samples, offset: offset)
+        let decoder = try decoder(for: engine)
+        return try await transcribeMeetingWindow(decoder, samples, offset: offset)
     }
 
     public func unload() async { await unload(keepingNemotron: false) }
 
     private func unload(keepingNemotron: Bool) async {
         modelGeneration &+= 1
-        loadTask?.cancel()
-        loadTask = nil
         unloadTask?.cancel()
         unloadTask = nil
-        whisper = nil
         _lastLanguage = nil
         if !keepingNemotron { cancelNemotronIdleUnload() }
         await ParakeetEngine.shared.unload()
         if !keepingNemotron { await NemotronEngine.shared.unload() }
-        Log.info("Whisper model unloaded")
     }
 
     /// Keep the same Nemotron instance across local/cloud switches. In cloud
@@ -193,7 +189,7 @@ public actor Transcriber {
         guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine)
         else { return }
         let keepNemotron = ModelLifecyclePolicy.keepsNemotronWarm(engine: engine,
-            compatibleLanguage: nemotronLanguage != nil, cached: cachedCloudFallbackLanguage != nil,
+            compatibleLanguage: nemotronLanguage != nil, cached: NemotronEngine.hasCachedModel(in: settings.modelsDir),
             keepLoaded: settings.keepModelLoaded)
         await unload(keepingNemotron: keepNemotron)
         guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine) else { return }
@@ -205,56 +201,84 @@ public actor Transcriber {
         scheduleNemotronIdleUnload()
     }
 
-    private enum Decoder {
-        case whisper(WhisperKit)
-        case parakeet
+    enum Decoder: Equatable {
+        case parakeet(String?)
         case nemotron(NemotronUnifiedLanguage)
+
+        var modelLabel: String {
+            switch self {
+            case .parakeet: return ParakeetEngine.modelLabel
+            case .nemotron: return NemotronEngine.modelLabel
+            }
+        }
     }
 
-    private func decoder(for engine: String) async throws -> Decoder {
-        if engine == "parakeet" { return .parakeet }
-        if engine == "nemotron", let language = nemotronLanguage { return .nemotron(language) }
-        return .whisper(try await ensureLoaded())
+    static func decoder(for engine: String, selected: String, allowed: [String]) -> Decoder? {
+        if engine != "parakeet", let language = NemotronEngine.language(selected: selected, allowed: allowed) {
+            return .nemotron(language)
+        }
+        let requested = selected == "auto" ? allowed : [selected]
+        guard requested.allSatisfy(ParakeetEngine.supportedLanguageCodes.contains) else { return nil }
+        return .parakeet(requested.count == 1 ? requested[0] : nil)
     }
 
-    /// Dictation path: 16 kHz mono samples in, plain text out.
-    ///
-    /// Short utterances (≤ 30 s, the Whisper window) go through a single
-    /// decode so latency stays minimal; longer ones are chunked at silences
-    /// like meeting audio so each utterance keeps its own language.
+    static func configuredDecoder(for engine: String) -> Decoder? {
+        let settings = SettingsStore.shared
+        return decoder(for: engine, selected: settings.language, allowed: settings.autoLanguages)
+    }
+
+    /// Recovery uses the default local model for supported languages. This
+    /// configuration never initiates another cloud request.
+    static let localRecoveryEngine = "nemotron"
+
+    private func decoder(for engine: String) throws -> Decoder {
+        guard let decoder = Self.configuredDecoder(for: engine) else {
+            throw TranscriberError.unsupportedLanguage
+        }
+        return decoder
+    }
+
+    /// Split automatic Nemotron dictation at natural pauses so changing
+    /// languages starts a fresh recognition context.
     public func transcribe(samples: [Float]) async throws -> String {
         try await transcribe(samples: samples, engine: SettingsStore.shared.asrEngine)
     }
 
     func transcribe(samples: [Float], engine: String) async throws -> String {
-        // Whisper hallucinates on near-empty audio; skip clips under 0.3 s.
-        guard samples.count > Int(MicRecorder.whisperSampleRate * 0.3) else { return "" }
+        // Skip clips under 0.3 s.
+        guard samples.count > Int(MicRecorder.transcriptionSampleRate * 0.3) else { return "" }
         await acquireDecode()
         defer { releaseDecode() }
         try Task.checkCancellation()
-        let decoder = try await decoder(for: engine)
+        let decoder = try decoder(for: engine)
         defer { scheduleUnloadIfConfigured() }
 
-        let windowSamples = Int(MicRecorder.whisperSampleRate * 30)
-        if samples.count <= windowSamples {
-            // Whisper hallucinates on silence ("Titulky vytvořil JohnyX.",
-            // "Thank you." …) — only decode if the VAD finds actual speech.
-            guard !UtteranceChunker().chunks(in: samples).isEmpty else { return "" }
+        let ranges = UtteranceChunker().chunks(in: samples)
+        guard !ranges.isEmpty else { return "" }
+        let windowSamples = Int(MicRecorder.transcriptionSampleRate * 30)
+        if samples.count <= windowSamples, decoder != .nemotron(.auto) || ranges.count == 1 {
             let segments = try await transcribeChunk(decoder, samples, offset: 0)
             return segments.map(\.text).joined(separator: " ")
         }
-        let segments = try await transcribeChunked(decoder, samples)
-        return segments.map(\.text).joined(separator: " ")
+
+        var parts: [String] = []
+        for range in ranges {
+            try Task.checkCancellation()
+            let offset = Double(range.lowerBound) / MicRecorder.transcriptionSampleRate
+            let segments = try await transcribeChunk(decoder, Array(samples[range]), offset: offset)
+            parts.append(contentsOf: segments.map(\.text))
+        }
+        return parts.joined(separator: " ")
     }
 
-    /// Reuse the cached Nemotron when its language is compatible. Release
-    /// transient Whisper fallback and honor the resident model preference.
+    /// Cloud recovery uses the same local language policy as offline speech,
+    /// and releases its transient model according to the residency preference.
     func transcribeCloudFallback(samples: [Float]) async throws -> (text: String, language: String?, model: String) {
         let fallbackGeneration = modelGeneration
         do {
-            let engine = cachedCloudFallbackLanguage == nil ? "whisper" : "nemotron"
+            let engine = Self.localRecoveryEngine
+            let model = try decoder(for: engine).modelLabel
             let text = try await transcribe(samples: samples, engine: engine)
-            let model = engine == "nemotron" ? NemotronEngine.modelLabel : SettingsStore.shared.whisperModel
             let output = (text: text, language: _lastLanguage, model: model)
             await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
             return output
@@ -267,9 +291,9 @@ public actor Transcriber {
     func transcribeCloudFallback(fileURL: URL) async throws -> (text: String, language: String?, model: String) {
         let fallbackGeneration = modelGeneration
         do {
-            let engine = cachedCloudFallbackLanguage == nil ? "whisper" : "nemotron"
+            let engine = Self.localRecoveryEngine
+            let model = try decoder(for: engine).modelLabel
             let segments = try await transcribeMeetingFile(fileURL: fileURL, engine: engine)
-            let model = engine == "nemotron" ? NemotronEngine.modelLabel : SettingsStore.shared.whisperModel
             let output = (text: segments.map(\.text).joined(separator: " "), language: _lastLanguage, model: model)
             await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
             return output
@@ -297,230 +321,76 @@ public actor Transcriber {
         await acquireDecode()
         defer { releaseDecode() }
         try Task.checkCancellation()
-        let decoder = try await decoder(for: SettingsStore.shared.asrEngine)
+        let decoder = try decoder(for: SettingsStore.shared.asrEngine)
         defer { scheduleUnloadIfConfigured() }
         return try await transcribeFile(decoder, fileURL: fileURL)
     }
 
-    func transcribeMeetingFile(fileURL: URL, engine: String) async throws -> [SpokenSegment] {
+    func transcribeMeetingFile(fileURL: URL, engine: String, startingAt seconds: Double = 0) async throws -> [SpokenSegment] {
         await acquireDecode()
         defer { releaseDecode() }
         try Task.checkCancellation()
-        let decoder = try await decoder(for: engine)
-        return try await transcribeFile(decoder, fileURL: fileURL)
+        let decoder = try decoder(for: engine)
+        return try await transcribeFile(decoder, fileURL: fileURL, startingAt: seconds)
     }
 
     // MARK: - Chunked / language-aware decoding
 
-    private func transcribeFile(_ decoder: Decoder, fileURL: URL) async throws -> [SpokenSegment] {
-        let reader = try MeetingAudioFileReader(url: fileURL)
+    private func transcribeFile(_ decoder: Decoder, fileURL: URL, startingAt seconds: Double = 0) async throws -> [SpokenSegment] {
+        let reader = try MeetingAudioFileReader(url: fileURL, startingAt: seconds)
         var chunker = StreamingUtteranceChunker()
         var segments: [SpokenSegment] = []
         while let samples = try reader.next() {
             for chunk in chunker.append(samples) {
                 try Task.checkCancellation()
-                segments += try await transcribeChunk(decoder, chunk.samples,
-                    offset: Double(chunk.startSample) / MicRecorder.whisperSampleRate)
+                segments += try await transcribeMeetingWindow(decoder, chunk.samples,
+                    offset: reader.startTime + Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
             }
         }
         for chunk in chunker.finish() {
             try Task.checkCancellation()
-            segments += try await transcribeChunk(decoder, chunk.samples,
-                offset: Double(chunk.startSample) / MicRecorder.whisperSampleRate)
+            segments += try await transcribeMeetingWindow(decoder, chunk.samples,
+                offset: reader.startTime + Double(chunk.startSample) / MicRecorder.transcriptionSampleRate)
         }
         return segments
     }
 
-    private func transcribeChunked(_ decoder: Decoder, _ samples: [Float]) async throws -> [SpokenSegment] {
-        let ranges = UtteranceChunker().chunks(in: samples)
-        // No speech at all → no transcript. Feeding silence to Whisper only
-        // yields hallucinated subtitle credits.
-        guard !ranges.isEmpty else { return [] }
-        Log.info("Transcribing \(ranges.count) utterance chunk(s) from \(String(format: "%.1f", Double(samples.count) / MicRecorder.whisperSampleRate))s of audio")
-        var segments: [SpokenSegment] = []
-        for range in ranges {
+    private func transcribeMeetingWindow(
+        _ decoder: Decoder, _ samples: [Float], offset: Double
+    ) async throws -> [SpokenSegment] {
+        var segments = try await transcribeChunk(decoder, samples, offset: offset)
+        guard case .nemotron(let hint) = decoder, segments.isEmpty else { return segments }
+
+        for range in MeetingChunkRetry.ranges(in: samples) {
             try Task.checkCancellation()
-            let offset = Double(range.lowerBound) / MicRecorder.whisperSampleRate
-            segments += try await transcribeChunk(decoder, Array(samples[range]), offset: offset)
+            let start = offset + Double(range.lowerBound) / MicRecorder.transcriptionSampleRate
+            segments += try await transcribeChunk(decoder, Array(samples[range]), offset: start)
         }
+        if !segments.isEmpty, hint != .auto { _lastLanguage = hint.rawValue }
         return segments
     }
 
-    /// One Whisper window (≤ 30 s). Language policy:
-    /// - forced (an explicit language code): decode with that token.
-    /// - auto: decode with Whisper's own detection (no extra encoder pass);
-    ///   if it picked a language outside `autoLanguages`, re-detect restricted
-    ///   to the allowed set and decode again with that token forced.
-    /// WhisperKit clips `windowClipTime` (1 s) off the end of every window and
-    /// decodes nothing if less than that remains — so a 0.9 s "Ano." would
-    /// vanish. Trailing zeros are harmless (Whisper pads to 30 s anyway).
-    static let minimumDecodeSeconds = 2.0
-
-    static func padded(_ samples: [Float]) -> [Float] {
-        let minimum = Int(MicRecorder.whisperSampleRate * minimumDecodeSeconds)
-        guard samples.count < minimum else { return samples }
-        return samples + [Float](repeating: 0, count: minimum - samples.count)
-    }
-
-    private func transcribeChunk(_ decoder: Decoder, _ rawSamples: [Float], offset: Double) async throws -> [SpokenSegment] {
-        let settings = SettingsStore.shared
-        let selectedLanguage = settings.language
-        let allowed = settings.autoLanguages
+    private func transcribeChunk(_ decoder: Decoder, _ samples: [Float], offset: Double) async throws -> [SpokenSegment] {
         _lastLanguage = nil
-        if case .nemotron(let language) = decoder {
-            let text = try await NemotronEngine.shared.transcribe(samples: rawSamples, language: language)
-            try Task.checkCancellation()
-            let clean = Self.sanitize(text)
-            guard !clean.isEmpty else { return [] }
-            _lastLanguage = language == .auto ? nil : language.rawValue
-            return [SpokenSegment(start: offset, end: offset + Double(rawSamples.count) / MicRecorder.whisperSampleRate, text: clean)]
-        }
-        if case .parakeet = decoder {
-            // Parakeet: no zero-padding (it hurts short clips there), one segment
-            // per chunk, no per-language re-decode (not language-conditioned).
-            let hint = selectedLanguage == "auto" ? nil : selectedLanguage
-            let (text, confidence) = try await ParakeetEngine.shared.transcribe(samples: rawSamples, language: hint)
-            let clean = Self.sanitize(text)
-            if confidence < 0.6 { Log.warn("Parakeet low confidence \(confidence) for chunk at \(offset)s") }
-            guard !clean.isEmpty else { return [] }
-            _lastLanguage = hint
-            return [SpokenSegment(start: offset, end: offset + Double(rawSamples.count) / MicRecorder.whisperSampleRate, text: clean)]
-        }
-        guard case .whisper(let kit) = decoder else { throw TranscriberError.engineNotLoaded }
-        let samples = Self.padded(rawSamples)
-        // Detect every automatic chunk independently. A short German sentence
-        // must not inherit Czech from a previous dictation or meeting turn.
-        var results = try await kit.transcribe(
-            audioArray: samples, decodeOptions: Self.decodeOptions(language: selectedLanguage)
-        )
-        if selectedLanguage == "auto" {
-            if !allowed.isEmpty, let detected = results.first?.language, !allowed.contains(detected) {
-                // Respect an explicitly restricted set. WhisperKit's
-                // detectLangauge() exposes only its rejected top-1 language,
-                // so compare actual allowed-language decodes by confidence.
-                let best = try await Self.decodeAllowedLanguages(allowed) { candidate in
-                    try await kit.transcribe(audioArray: samples, decodeOptions: Self.decodeOptions(language: candidate))
-                }
-                if let best {
-                    Log.info("Whisper detected '\(detected)' (not allowed); using '\(best.language)'")
-                    results = best.results
-                }
+        let text: String
+        let language: String?
+        switch decoder {
+        case .nemotron(let hint):
+            text = try await NemotronEngine.shared.transcribe(samples: samples, language: hint)
+            language = hint == .auto ? nil : hint.rawValue
+        case .parakeet(let hint):
+            let result = try await ParakeetEngine.shared.transcribe(samples: samples, language: hint)
+            text = result.text
+            language = hint
+            if result.confidence < 0.6 {
+                Log.warn("Parakeet low confidence \(result.confidence) for chunk at \(offset)s")
             }
         }
-        _lastLanguage = results.first?.language ?? (selectedLanguage == "auto" ? nil : selectedLanguage)
-        return results.flatMap { result in
-            result.segments.map { segment in
-                SpokenSegment(
-                    start: Double(segment.start) + offset,
-                    end: Double(segment.end) + offset,
-                    text: Self.sanitize(segment.text)
-                )
-            }
-        }
-        .filter { !$0.text.isEmpty }
-    }
-
-    /// An explicitly selected language must not be excluded by its list position.
-    /// Only reached when automatic detection picked a disallowed language.
-    static func decodeAllowedLanguages(
-        _ allowed: [String],
-        decode: (String) async throws -> [TranscriptionResult]
-    ) async throws -> (language: String, results: [TranscriptionResult])? {
-        var best: (language: String, score: Float, results: [TranscriptionResult])?
-        for candidate in allowed {
-            try Task.checkCancellation()
-            let results = try await decode(candidate)
-            let segments = results.flatMap(\.segments).filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            guard !segments.isEmpty else { continue }
-            let score = segments.map(\.avgLogprob).reduce(0, +) / Float(segments.count)
-            if score > (best?.score ?? -.infinity) { best = (candidate, score, results) }
-        }
-        return best.map { ($0.language, $0.results) }
-    }
-
-    // MARK: - Model lifecycle
-
-    private func ensureLoaded() async throws -> WhisperKit {
-        unloadTask?.cancel()
-        unloadTask = nil
-        if let whisper { return whisper }
-        let generation = modelGeneration
-        if let loadTask {
-            let kit = try await loadTask.value
-            guard generation == modelGeneration else { throw CancellationError() }
-            return kit
-        }
-
-        let task = Task<WhisperKit, Error> { [self] in
-            let wanted = SettingsStore.shared.whisperModel
-            do {
-                let kit = try await self.load(model: wanted)
-                try Task.checkCancellation()
-                return kit
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                try Task.checkCancellation()
-                Log.warn("Whisper model '\(wanted)' failed to load (\(error.localizedDescription)); trying fallback")
-                let kit = try await self.load(model: SettingsStore.fallbackWhisperModel)
-                try Task.checkCancellation()
-                return kit
-            }
-        }
-        loadTask = task
-        defer {
-            if generation == modelGeneration { loadTask = nil }
-        }
-        let kit = try await task.value
-        guard generation == modelGeneration else { throw CancellationError() }
-        whisper = kit
-        return kit
-    }
-
-    /// Where WhisperKit/HubApi materialize a model under our downloadBase.
-    private static func localModelFolder(for model: String) -> URL {
-        SettingsStore.shared.modelsDir
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml/\(model)", isDirectory: true)
-    }
-
-    static func modelConfiguration(model: String, modelsDir: URL) -> WhisperKitConfig {
-        let localFolder = modelsDir
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml/\(model)", isDirectory: true)
-        let isLocal = FileManager.default.fileExists(
-            atPath: localFolder.appendingPathComponent("TextDecoder.mlmodelc").path
-        )
-
-        // Offline-first: when the model is already on disk, point WhisperKit at
-        // the folder with downloads disabled. Otherwise WhisperKit's download
-        // path performs a network listing on EVERY launch and fails offline.
-        // Keep the tokenizer here too. WhisperKit otherwise puts it in
-        // Documents/huggingface, where iCloud can evict it and a synchronous
-        // config read can stall waiting for file-provider hydration.
-        return WhisperKitConfig(
-            model: model,
-            downloadBase: modelsDir,
-            modelFolder: isLocal ? localFolder.path : nil,
-            tokenizerFolder: modelsDir,
-            verbose: false,
-            logLevel: .error,
-            prewarm: true,
-            load: true,
-            download: !isLocal
-        )
-    }
-
-    private func load(model: String) async throws -> WhisperKit {
-        let config = Self.modelConfiguration(model: model, modelsDir: SettingsStore.shared.modelsDir)
-        Log.info("Loading Whisper model '\(model)' (\(config.download ? "download" : "local"))…")
-        let kit = try await WhisperKit(config)
-        // Silence warm-up (2 s: WhisperKit skips windows ≤ 1 s) so the first
-        // real dictation is instant. Result discarded.
-        _ = try? await kit.transcribe(
-            audioArray: [Float](repeating: 0, count: Int(MicRecorder.whisperSampleRate * Self.minimumDecodeSeconds)),
-            decodeOptions: Self.decodeOptions(language: "en")
-        )
-        Log.info("Whisper model '\(model)' ready")
-        return kit
+        try Task.checkCancellation()
+        let clean = Self.sanitize(text)
+        guard !clean.isEmpty else { return [] }
+        _lastLanguage = language
+        return [SpokenSegment(start: offset, end: offset + Double(samples.count) / MicRecorder.transcriptionSampleRate, text: clean)]
     }
 
     private func beginPreparation() {
@@ -573,19 +443,7 @@ public actor Transcriber {
         await unload()
     }
 
-    // MARK: - Options
-
-    /// `nil` or `"auto"` → detect this audio; otherwise force the chosen token.
-    /// Chunking is ours (UtteranceChunker), so WhisperKit's own is left off.
-    static func decodeOptions(language: String?) -> DecodingOptions {
-        if let language, language != "auto" {
-            return DecodingOptions(language: language, detectLanguage: false)
-        }
-        return DecodingOptions(detectLanguage: true)
-    }
-
-    /// WhisperKit segment text can contain special tokens like <|startoftranscript|>
-    /// or timestamp markers <|0.00|>; strip them.
+    /// Strip model control tokens and surrounding whitespace.
     static func sanitize(_ text: String) -> String {
         text.replacingOccurrences(of: "<\\|[^|]*\\|>", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)

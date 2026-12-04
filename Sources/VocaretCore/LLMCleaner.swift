@@ -77,6 +77,15 @@ public actor LLMCleaner {
 
     nonisolated let processBox = ProcessBox()
     private var idleShutdownTask: Task<Void, Never>?
+    private var ownedWorkload: Workload?
+
+    private enum Workload {
+        case general, meetingNotes
+
+        var contextTokens: Int {
+            self == .meetingNotes ? LLMCleaner.meetingContextTokens : LLMCleaner.contextTokens
+        }
+    }
 
     /// Idle seconds after which llama-server unloads the model but keeps the
     /// process and port alive (`--sleep-idle-seconds`). Measured on an M3 Pro
@@ -113,6 +122,22 @@ public actor LLMCleaner {
         terminateServerNow()
     }
 
+    /// Long recordings do not need to keep the local notes/dictation model
+    /// resident. A server working on an existing request can finish normally.
+    func releaseIdleServerForMeeting() {
+        guard inFlightRequests == 0, startupTask == nil, processBox.hasTarget, !processBox.isAdopted else { return }
+        idleShutdownTask?.cancel()
+        idleShutdownTask = nil
+        terminateOwnedServer()
+    }
+
+    /// Finished notes do not need an awake inference server. Leave an external
+    /// server or one working on Coach/cleanup alone.
+    func finishMeetingNotes() {
+        guard ownedWorkload == .meetingNotes else { return }
+        releaseIdleServerForMeeting()
+    }
+
     private static var pidFile: URL {
         SettingsStore.shared.appSupportDir.appendingPathComponent("llama-server.pid")
     }
@@ -147,7 +172,7 @@ public actor LLMCleaner {
 
     /// Start the server and prime the prompt cache with the dictation system
     /// prompt, without waiting. Called when a recording STARTS, so by the time
-    /// Whisper is done the ~2.5 s cold path has already been paid in the
+    /// speech recognition is done the ~2.5 s cold path has already been paid in the
     /// background. Harmless if the server is already up.
     public nonisolated func warmUp() {
         Task {
@@ -212,12 +237,10 @@ public actor LLMCleaner {
     /// llama-server context window we start with (`-c`). Everything below is
     /// budgeted against it so long meetings never overflow silently.
     static let contextTokens = 16_384
+    static let meetingContextTokens = 8_192
     /// Conservative tokens-per-byte for Czech+English mixed text (Czech
     /// tokenizes at ~2.6 tokens/word). Used only for budgeting.
     static func estimatedTokens(_ text: String) -> Int { text.utf8.count / 2 + 1 }
-    /// Largest transcript slice we send in one request. Leaves room for the
-    /// system prompt and an answer of similar length within the context.
-    static let maxTranscriptTokensPerRequest = 5_000
 
     /// Compatibility entry point for local-only CLI self-tests. The application
     /// uses MeetingNotesGenerator with an explicit settings snapshot instead.
@@ -232,10 +255,16 @@ public actor LLMCleaner {
     /// A partial model response is a failure, not a completed summary. The
     /// generator retains earlier part notes and the caller retains raw audio/text.
     func completeMeetingNotes(system: String, user: String, maxTokens: Int, timeout: TimeInterval) async throws -> String {
-        let availableTokens = Self.contextTokens - Self.estimatedTokens(system + user) - 512
+        let instructions = system + """
+
+        Use each speaker label exactly as written. Include a person's role, an owner, a deadline or
+        a condition only where the supplied text explicitly states it. Omit unsupported details.
+        """
+        let availableTokens = Self.meetingContextTokens - Self.estimatedTokens(instructions + user) - 512
         guard availableTokens >= 512 else { throw MeetingNotesFailure.transcriptTooLarge }
         let output = try await chat(
-            system: system, user: user, maxTokens: min(maxTokens, availableTokens), timeout: timeout
+            system: instructions, user: user, maxTokens: min(maxTokens, availableTokens), timeout: timeout,
+            workload: .meetingNotes
         )
         guard !output.truncated, !output.text.isEmpty else { throw MeetingNotesFailure.incompleteResponse }
         return output.text
@@ -295,8 +324,9 @@ public actor LLMCleaner {
 
     private var inFlightRequests = 0
 
-    private func chat(system: String, user: String, maxTokens: Int, timeout: TimeInterval = 900) async throws -> ChatOutput {
-        try await ensureServerRunning()
+    private func chat(
+        system: String, user: String, maxTokens: Int, timeout: TimeInterval = 900, workload: Workload = .general
+    ) async throws -> ChatOutput {
         // Re-arm the idle timer on EVERY exit (success, HTTP error, timeout) once
         // the last concurrent request finishes — otherwise a failed request
         // could leave the 2.5 GB server resident forever.
@@ -304,6 +334,19 @@ public actor LLMCleaner {
         defer {
             inFlightRequests -= 1
             if inFlightRequests == 0 { scheduleIdleShutdown() }
+        }
+        try await ensureServerRunning(workload: workload)
+        try Task.checkCancellation()
+
+        // A Coach request may reuse a running meeting server. Budget against
+        // its actual context without spawning a second copy of the model.
+        let outputTokens: Int
+        if ownedWorkload == .meetingNotes {
+            let available = Self.meetingContextTokens - Self.estimatedTokens(system + user) - 512
+            guard available >= 256 else { throw LLMError.badResponse }
+            outputTokens = min(max(256, maxTokens), available)
+        } else {
+            outputTokens = max(256, maxTokens)
         }
 
         let port = SettingsStore.shared.llmPort
@@ -317,13 +360,12 @@ public actor LLMCleaner {
                 .init(role: "user", content: user),
             ],
             temperature: 0.3,
-            max_tokens: max(256, maxTokens)
+            max_tokens: outputTokens
         ))
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            Log.warn("llama-server HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1): \(body.prefix(300))")
+            Log.warn("llama-server HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
             throw LLMError.badResponse
         }
 
@@ -357,31 +399,57 @@ public actor LLMCleaner {
         }
     }
 
-    /// In-flight startup. The actor is reentrant at each `await` in the
-    /// health-poll loop; without this, a dictation cleanup arriving while a
-    /// meeting's server is booting would spawn a second llama-server.
-    private var startupTask: Task<Void, Error>?
+    /// Share a single startup while allowing each request to stop waiting at its own deadline.
+    private var startupTask: Task<Void, Never>?
+    private var startupWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
 
-    private func ensureServerRunning() async throws {
+    private func ensureServerRunning(workload: Workload) async throws {
         idleShutdownTask?.cancel()
         idleShutdownTask = nil
 
-        if let startupTask {
-            try await startupTask.value
-            return
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
+                guard !Task.isCancelled else {
+                    waiter.resume(throwing: CancellationError())
+                    return
+                }
+                startupWaiters[id] = waiter
+                if startupTask == nil {
+                    startupTask = Task { await runStartup(workload: workload) }
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelStartupWaiter(id) }
         }
-        let task = Task<Void, Error> { [self] in try await self.startServerIfNeeded() }
-        startupTask = task
-        defer { startupTask = nil }
-        try await task.value
     }
 
-    private func startServerIfNeeded() async throws {
+    private func cancelStartupWaiter(_ id: UUID) {
+        startupWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+    }
+
+    private func runStartup(workload: Workload) async {
+        let result: Result<Void, Error>
+        do {
+            try await startServerIfNeeded(workload: workload)
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        let waiters = startupWaiters.values
+        startupWaiters.removeAll()
+        startupTask = nil
+        for waiter in waiters { waiter.resume(with: result) }
+        if workload == .meetingNotes, waiters.isEmpty { finishMeetingNotes() }
+    }
+
+    private func startServerIfNeeded(workload: Workload) async throws {
         if await healthy() {
             // Someone is serving on our port. If it's a server one of our
             // instances started, adopt it so the idle timer can still kill it.
-            if !processBox.isRunning, let pid = Self.stalePid() {
-                processBox.adopt(pid: pid)
+            if !processBox.isRunning {
+                ownedWorkload = nil
+                if let pid = Self.stalePid() { processBox.adopt(pid: pid) }
             }
             return
         }
@@ -389,24 +457,25 @@ public actor LLMCleaner {
         let (serverPath, modelPath) = try resolvePaths()
         Log.info("Starting llama-server (\(modelPath))…")
 
-        let baseArguments = [
+        ownedWorkload = nil
+        var baseArguments = [
             "-m", modelPath,
             "--host", "127.0.0.1",
             "--port", String(SettingsStore.shared.llmPort),
-            "-c", String(Self.contextTokens),
+            "-c", String(workload.contextTokens),
             "-ngl", "99",
             "--jinja",
         ]
-        // Flash attention is ~10 % faster on Metal; sleep frees the model's RAM
-        // between sessions. The slot count is left to llama.cpp: slots share one
-        // unified KV cache, so extra slots cost no memory and let a short
-        // dictation cleanup run alongside a long meeting-structuring request.
-        // Older llama.cpp builds reject these flags and exit immediately — then
-        // retry without them.
-        let tuningArguments = [
-            "-fa", "on",
-            "--sleep-idle-seconds", String(sleepAfterSeconds),
-        ]
+        var tuningArguments = ["-fa", "on", "--sleep-idle-seconds", String(sleepAfterSeconds)]
+        if workload == .meetingNotes {
+            // Notes requests are sequential. One slot and a smaller physical
+            // prefill batch cut Metal allocations. Disable the separate RAM
+            // prompt cache without disabling the active slot's prefix reuse.
+            baseArguments += ["-np", "1", "-b", "512", "-ub", "128"]
+            tuningArguments += ["-cram", "0"]
+        }
+        // Older servers can reject optional cache, flash attention or sleep
+        // flags. Retain the small context and batch with those builds too.
 
         for arguments in [baseArguments + tuningArguments, baseArguments] {
             let isTuned = arguments.count > baseArguments.count
@@ -423,6 +492,7 @@ public actor LLMCleaner {
             while Date() < deadline {
                 if await healthy() {
                     serverCanSleep = isTuned
+                    ownedWorkload = workload
                     Log.info("llama-server ready\(isTuned ? "" : " (basic flags — no sleep support)")")
                     return
                 }

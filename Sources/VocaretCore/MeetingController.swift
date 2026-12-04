@@ -176,6 +176,10 @@ public final class MeetingController {
 
             let settings = SettingsStore.shared
             let options = MeetingProcessingOptions(settings: settings)
+            guard options.usesCloudSpeech || Transcriber.configuredDecoder(for: options.speechEngine) != nil else {
+                HUD.shared.flash(TranscriberError.unsupportedLanguage.localizedDescription, seconds: 5)
+                return
+            }
             let configuration: SonioxConfiguration?
             if options.usesCloudSpeech {
                 do {
@@ -226,9 +230,11 @@ public final class MeetingController {
             let session: any MeetingSession
             if let configuration {
                 session = SonioxMeetingSession(configuration: configuration, onUpdate: onUpdate)
+                Task { await LLMCleaner.shared.releaseIdleServerForMeeting() }
             } else {
                 session = MeetingTranscriptionSession(
                     prepare: {
+                        await LLMCleaner.shared.releaseIdleServerForMeeting()
                         await Transcriber.shared.beginMeeting(engine: engine)
                         await MainActor.run {
                             guard self.generation == owner, self.state == .recording else { return }
@@ -319,12 +325,15 @@ public final class MeetingController {
 
             var result = await session?.finish() ?? MeetingTranscriptionResult(failedSpeakers: [.me, .them])
             guard generation == owner, !Task.isCancelled else { return }
-            if systemConversionFailed { result.failedSpeakers.insert(.them) }
+            if systemConversionFailed {
+                result.failedSpeakers.insert(.them)
+                result.recoveryStarts.removeValue(forKey: .them)
+            }
             let needsRecovery = result.needsRecovery
             let diarizationUnavailable = options.usesCloudSpeech && needsRecovery
             if options.usesCloudSpeech && needsRecovery {
                 localSpeechLease = true
-                await Transcriber.shared.beginMeeting(engine: "whisper")
+                await Transcriber.shared.beginMeeting(engine: Transcriber.localRecoveryEngine)
                 guard generation == owner, !Task.isCancelled else { return }
             }
             var recoveryFailed = systemCaptureFailed || micCaptureFailed
@@ -335,7 +344,8 @@ public final class MeetingController {
                 do {
                     let segments = try await Transcriber.shared.transcribeMeetingFile(
                         fileURL: speaker == .me ? micURL : systemURL,
-                        engine: options.usesCloudSpeech ? "whisper" : options.speechEngine
+                        engine: options.usesCloudSpeech ? Transcriber.localRecoveryEngine : options.speechEngine,
+                        startingAt: result.recoveryStarts[speaker] ?? 0
                     )
                     guard generation == owner, !Task.isCancelled else { return }
                     if !result.recover(speaker, from: segments) { recoveryFailed = true }
@@ -349,22 +359,20 @@ public final class MeetingController {
             // lease until recovery is complete, then release it exactly once.
             if localSpeechLease {
                 localSpeechLease = false
-                await Transcriber.shared.endMeeting()
+                await Transcriber.shared.endMeeting(releaseForNotes: options.shouldWarmLocalNotes)
             }
             guard generation == owner, !Task.isCancelled else { return }
             if needsRecovery { Log.info("Meeting recovery completed; incomplete=\(recoveryFailed)") }
-            let mine = result.mine
-            let theirs = result.theirs
-            AppModel.shared.liveMeetingTurns = result.turns
+            let turns = result.turns
+            AppModel.shared.liveMeetingTurns = turns
 
-            if mine.isEmpty && theirs.isEmpty {
+            if turns.isEmpty {
                 SoundPlayer.play(.error)
                 AppModel.shared.meetingStatus = L("No transcript — audio kept for recovery")
                 HUD.shared.flash(AppModel.shared.meetingStatus, seconds: 5)
                 return
             }
 
-            let turns = TranscriptMerger.merge(mine: mine, theirs: theirs)
             let rawTranscript = TranscriptMerger.markdown(turns: turns)
 
             var body = rawTranscript
@@ -381,6 +389,7 @@ public final class MeetingController {
                 let notes = await MeetingNotesGenerator.shared.generate(
                     markdownTranscript: rawTranscript, provider: options.notesProvider, apiKey: key
                 )
+                if options.notesProvider == .local { await LLMCleaner.shared.finishMeetingNotes() }
                 guard generation == owner, !Task.isCancelled else { return }
                 if let structured = notes.markdown {
                     body = (notes.isComplete ? "" : "> ⚠️ AI notes are incomplete. Consult the full transcript below.\n\n")

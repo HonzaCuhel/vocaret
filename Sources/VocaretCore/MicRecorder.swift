@@ -24,7 +24,7 @@ public enum AudioCaptureError: Error, LocalizedError {
 }
 
 /// Captures the default microphone. Two modes:
-/// - in-memory: converted on the fly to 16 kHz mono Float32 (Whisper's input format)
+/// - in-memory: converted on the fly to 16 kHz mono Float32 (the local speech format)
 /// - to-file: written as a 16 kHz mono WAV with optional live callbacks
 ///
 /// Both modes always run the input through an AVAudioConverter to a fixed
@@ -48,7 +48,7 @@ extension DictationMicrophone {
 }
 
 public final class MicRecorder: DictationMicrophone {
-    public static let whisperSampleRate: Double = 16_000
+    public static let transcriptionSampleRate: Double = 16_000
 
     public private(set) var isRunning = false
     public private(set) var writeFailures = 0
@@ -82,7 +82,7 @@ public final class MicRecorder: DictationMicrophone {
 
     init(activityTailSeconds: Double) {
         self.activityTailSeconds = activityTailSeconds
-        activity = RecordingActivity(sampleRate: Self.whisperSampleRate, maximumTailSeconds: activityTailSeconds)
+        activity = RecordingActivity(sampleRate: Self.transcriptionSampleRate, maximumTailSeconds: activityTailSeconds)
     }
 
     /// Incremental 16 kHz chunks, delivered on the audio callback thread.
@@ -112,7 +112,7 @@ public final class MicRecorder: DictationMicrophone {
         conversionFailures = 0
         sampleLock.lock()
         samples.removeAll()
-        activity = RecordingActivity(sampleRate: Self.whisperSampleRate, maximumTailSeconds: activityTailSeconds)
+        activity = RecordingActivity(sampleRate: Self.transcriptionSampleRate, maximumTailSeconds: activityTailSeconds)
         sampleLock.unlock()
 
         let engine = AVAudioEngine()
@@ -127,7 +127,7 @@ public final class MicRecorder: DictationMicrophone {
             // second resampling pass for live meeting transcription.
             guard let mono = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
-                sampleRate: Self.whisperSampleRate,
+                sampleRate: Self.transcriptionSampleRate,
                 channels: 1,
                 interleaved: false
             ) else { throw AudioCaptureError.formatUnsupported }
@@ -139,13 +139,13 @@ public final class MicRecorder: DictationMicrophone {
             )
             target = mono
         } else {
-            guard let whisper = AVAudioFormat(
+            guard let transcription = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
-                sampleRate: Self.whisperSampleRate,
+                sampleRate: Self.transcriptionSampleRate,
                 channels: 1,
                 interleaved: false
             ) else { throw AudioCaptureError.formatUnsupported }
-            target = whisper
+            target = transcription
         }
         targetFormat = target
         guard let converter = AVAudioConverter(from: inputFormat, to: target) else {
@@ -311,7 +311,7 @@ public final class MicRecorder: DictationMicrophone {
         defer { sampleLock.unlock() }
         let result = samples
         samples = []
-        activity = RecordingActivity(sampleRate: Self.whisperSampleRate, maximumTailSeconds: activityTailSeconds)
+        activity = RecordingActivity(sampleRate: Self.transcriptionSampleRate, maximumTailSeconds: activityTailSeconds)
         _onSamples = nil
         return result
     }

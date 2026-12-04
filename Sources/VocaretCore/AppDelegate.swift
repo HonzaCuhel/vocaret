@@ -15,6 +15,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.dictation.cancel()
             self?.meeting.cancel()
         }
+        HUD.shared.model.stopRecording = { [weak self] in
+            guard let self else { return }
+            if self.dictation.state == .recording { self.dictation.toggle() }
+            if self.meeting.state == .recording { self.meeting.toggle() }
+        }
         registerHotkeys()
         LLMCleaner.shared.reapStaleServer()
         MediaPauser.shared.primePermissions()
@@ -116,25 +121,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func registerHotkeys() {
+        for target in ShortcutTarget.allCases {
+            let shortcut = SettingsStore.shared.shortcut(for: target)
+            do {
+                try registerHotkey(shortcut, for: target)
+            } catch {
+                HUD.shared.flash("\(shortcut.label) · \(L("Shortcut unavailable. Set a new one in Settings."))", seconds: 5)
+                Log.error("Hotkey registration failed: \(error)")
+            }
+        }
+    }
+
+    func changeShortcut(_ shortcut: ShortcutChord, for target: ShortcutTarget) throws {
+        guard !CaptureState.isActive else { throw ShortcutChangeError.captureActive }
         let settings = SettingsStore.shared
+        guard shortcut != settings.shortcut(for: target.other) else { throw ShortcutChangeError.alreadyUsed }
+        guard !shortcut.isStandardCommand, !shortcut.isSystemShortcut else { throw ShortcutChangeError.systemCommand }
         do {
-            try HotkeyManager.shared.registerTimed(
-                id: HotkeyID.dictation,
-                keyCode: settings.dictationKeyCode,
-                modifiers: settings.dictationModifiers,
+            try registerHotkey(shortcut, for: target)
+        } catch {
+            throw ShortcutChangeError.registrationFailed
+        }
+        settings.setShortcut(shortcut, for: target)
+    }
+
+    private func registerHotkey(_ shortcut: ShortcutChord, for target: ShortcutTarget) throws {
+        let manager = HotkeyManager.shared
+        switch target {
+        case .dictation:
+            try manager.registerTimed(id: target.id, keyCode: shortcut.keyCode, modifiers: shortcut.modifiers,
                 handler: { [weak self] in self?.dictation.toggle(at: $0) },
-                onRelease: { [weak self] in self?.dictation.hotkeyReleased(at: $0) }
-            )
-            try HotkeyManager.shared.register(
-                id: HotkeyID.meeting,
-                keyCode: settings.meetingKeyCode,
-                modifiers: settings.meetingModifiers
-            ) { [weak self] in
+                onRelease: { [weak self] in self?.dictation.hotkeyReleased(at: $0) })
+        case .meeting:
+            try manager.register(id: target.id, keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) { [weak self] in
                 self?.meeting.toggle()
             }
-        } catch {
-            HUD.shared.flash("Hotkey registration failed: \(error.localizedDescription)", seconds: 5)
-            Log.error("Hotkey registration failed: \(error)")
         }
     }
 }

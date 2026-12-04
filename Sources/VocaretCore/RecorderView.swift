@@ -76,6 +76,8 @@ struct RecorderTranscriptView: View {
 }
 
 private struct RecorderTranscriptTextView: NSViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+
     let text: String
     let revisedCharacters: Int
 
@@ -105,7 +107,10 @@ private struct RecorderTranscriptTextView: NSViewRepresentable {
         if revisedCharacters > 0 {
             let suffix = String(text.suffix(revisedCharacters))
             let length = suffix.utf16.count
-            result.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
+            let revisedColor = colorScheme == .dark
+                ? NSColor(srgbRed: 0.88, green: 0.88, blue: 0.92, alpha: 1)
+                : NSColor(srgbRed: 0.18, green: 0.17, blue: 0.23, alpha: 1)
+            result.addAttribute(.foregroundColor, value: revisedColor,
                 range: NSRange(location: result.length - length, length: length))
         }
         view.textStorage?.setAttributedString(result)
@@ -141,6 +146,7 @@ public final class RecorderModel: ObservableObject {
     public var levelProvider: (() -> Float)?
 
     var cancelRecording: (() -> Void)?
+    var stopRecording: (() -> Void)?
 
     @Published var insertWithoutFormatting: (() -> Void)?
 
@@ -213,80 +219,90 @@ public struct RecorderPillView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private let barCount = 7
-    private let cornerRadius: CGFloat = 24
+    private let cornerRadius: CGFloat = 16
 
     public init(model: RecorderModel) { self.model = model }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if reduceTransparency {
-            content
-                .background(Color(nsColor: .windowBackgroundColor), in: shape)
-                .overlay(shape.strokeBorder(.primary.opacity(0.15)))
-        } else {
-#if compiler(>=6.2)
-            if #available(macOS 26.0, *) {
-                if contrast == .increased {
-                    content.glassEffect(in: shape)
+        let surface = Color(nsColor: .windowBackgroundColor)
+        return content
+            .background {
+                if reduceTransparency || contrast == .increased {
+                    shape.fill(surface)
                 } else {
-                    content.background(Color(nsColor: .windowBackgroundColor)
-                        .opacity(colorScheme == .dark ? 0.30 : 0.46), in: shape)
-                        .glassEffect(.clear, in: shape)
+                    RecorderBackdrop()
+                        .clipShape(shape)
+                        .overlay(shape.fill(surface.opacity(0.24)))
+                        .overlay(shape.fill(.linearGradient(
+                            colors: [recordingColor.opacity(0.06), stopColor.opacity(0.09)],
+                            startPoint: .bottomLeading, endPoint: .topTrailing
+                        )))
                 }
-            } else {
-                materialBackground(shape)
             }
-#else
-            materialBackground(shape)
-#endif
-        }
+            .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.38 : 0.15)))
     }
 
-    private func materialBackground(_ shape: RoundedRectangle) -> some View {
-        content
-            .background(.ultraThinMaterial, in: shape)
-            .overlay(shape.strokeBorder(.primary.opacity(0.12)))
-            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+    private var recordingColor: Color {
+        colorScheme == .dark ? Color(red: 0.47, green: 0.91, blue: 0.75)
+            : Color(red: 0.02, green: 0.43, blue: 0.34)
+    }
+
+    private var stopColor: Color {
+        colorScheme == .dark ? Color(red: 0.81, green: 0.73, blue: 1)
+            : Color(red: 0.36, green: 0.24, blue: 0.68)
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 10) {
-                indicator.frame(width: 38, height: 25)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                indicator.frame(width: 30, height: 28)
                 Text(model.compactStatusText)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: .labelColor))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
                 if model.phase == .recording, let startedAt = model.startedAt {
                     TimelineView(.periodic(from: startedAt, by: 1)) { context in
                         Text(Self.clock(context.date.timeIntervalSince(startedAt)))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                 }
                 if model.phase == .recording || model.phase == .transcribing {
                     Button { model.cancelRecording?() } label: {
-                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                            .frame(width: 22, height: 22)
+                        Image(systemName: "xmark")
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .foregroundStyle(.secondary)
                     .help(L("Cancel recording"))
                     .accessibilityLabel(L("Cancel recording"))
                 }
+                if model.phase == .recording, let stop = model.stopRecording {
+                    Button(action: stop) {
+                        Image(systemName: "stop.fill")
+                            .frame(width: 30, height: 28)
+                            .foregroundStyle(colorScheme == .dark
+                                ? Color(red: 0.13, green: 0.08, blue: 0.22) : Color.white)
+                            .background(stopColor, in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("Stop recording"))
+                    .accessibilityLabel(L("Stop recording"))
+                }
             }
+            .font(.system(size: 11, weight: .semibold))
+
             if !model.caption.text.isEmpty {
-                Rectangle().fill(Color(nsColor: .separatorColor))
-                    .frame(height: 1)
-                    .accessibilityHidden(true)
                 RecorderTranscriptView(presentation: model.caption,
                     revisedCharacters: model.phase == .recording && contrast != .increased ? model.revisedCharacters : 0)
             }
             if !model.hintText.isEmpty {
                 Text(model.hintText)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
@@ -302,7 +318,7 @@ public struct RecorderPillView: View {
                 if reduceMotion {
                     waveform(level: 0.28, time: 0)
                 } else {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
                         waveform(level: CGFloat(model.levelProvider?() ?? 0),
                                  time: context.date.timeIntervalSinceReferenceDate)
                     }
@@ -325,17 +341,31 @@ public struct RecorderPillView: View {
             ForEach(0..<barCount, id: \.self) { index in
                 let distance = abs(Double(index) - 3) / 3
                 let variation = 0.82 + 0.18 * cos(time * 11 - Double(index) * 0.9)
-                let height = 4 + Double(strength) * (1 - 0.55 * distance) * variation * 24
+                let height = 4 + Double(strength) * (1 - 0.55 * distance) * variation * 18
                 Capsule()
-                    .fill(Color.accentColor.opacity(1 - 0.34 * distance))
-                    .frame(width: 3, height: height)
+                    .fill(recordingColor.opacity(1 - 0.30 * distance))
+                    .frame(width: 2.5, height: height)
             }
         }
-        .frame(width: 38, height: 28)
+        .frame(width: 30, height: 28)
     }
 
     private static func clock(_ seconds: TimeInterval) -> String {
         let total = max(0, Int(seconds))
         return String(format: "%d:%02d", total / 60, total % 60)
     }
+}
+
+/// The recorder is a transparent window, so its material samples the
+/// content behind the window as it moves over other apps.
+private struct RecorderBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
