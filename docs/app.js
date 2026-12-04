@@ -265,6 +265,11 @@ if (video && video.canPlayType("video/mp4")) {
     });
   };
 
+  document.querySelector("[data-play-film]").addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || video.error) return;
+    playFrom(0, chapters[0].href);
+  });
+
   playFilm.addEventListener("click", () => {
     playFrom(0, chapters[0].href);
     video.focus({ preventScroll: true });
