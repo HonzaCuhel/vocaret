@@ -154,8 +154,8 @@ h1, .workflows h2, .product-heading h2, .stage-explanation h3, .film-copy h2, .p
   line-height: 1.06;
   letter-spacing: -.036em;
 }
-h1 { font-size: clamp(2.4rem, 4.1vw, 3.55rem); }
-.hero-summary { max-width: 45ch; color: #f1eef3; font-size: clamp(1rem, 1.3vw, 1.17rem); }
+h1 { font-size: clamp(1.8rem, calc(1.35rem + 1.9vw), 3rem); }
+.hero-summary { max-width: 45ch; color: #f1eef3; font-size: clamp(1rem, 1.2vw, 1.0625rem); }
 .hero-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .15rem; }
 .button, .play-demo {
   display: inline-flex;
@@ -248,7 +248,7 @@ h1 { font-size: clamp(2.4rem, 4.1vw, 3.55rem); }
 
 .workflows { padding-block: clamp(3.55rem, 8.5vw, 7.7rem) clamp(3rem, 6vw, 5.4rem); }
 .workflows h2 { margin-bottom: clamp(1.65rem, 4vw, 3.55rem); text-align: center; }
-.workflows h2, .product-heading h2 { font-size: clamp(1.9rem, 3.25vw, 2.9rem); }
+.workflows h2, .product-heading h2 { font-size: clamp(1.65rem, 2.7vw, 2.4rem); }
 .workflow-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.65rem, 1.65vw, 1.5rem); }
 .workflow-tile {
   position: relative;
@@ -273,7 +273,7 @@ h1 { font-size: clamp(2.4rem, 4.1vw, 3.55rem); }
   align-items: end;
   gap: .5rem;
   margin: clamp(.78rem, 1.7vw, 1.55rem);
-  font: 600 clamp(.99rem, 2vw, 1.68rem) / 1.13 var(--display);
+  font: 600 clamp(.95rem, 1.75vw, 1.48rem) / 1.13 var(--display);
   letter-spacing: -.035em;
 }
 .workflow-tile i {
@@ -329,7 +329,7 @@ h1 { font-size: clamp(2.4rem, 4.1vw, 3.55rem); }
   align-items: center;
   gap: clamp(1.5rem, 5.6vw, 5.7rem);
 }
-.stage-explanation h3 { font-size: clamp(1.55rem, 3vw, 2.5rem); }
+.stage-explanation h3 { font-size: clamp(1.4rem, 2.6vw, 2.05rem); }
 .stage-explanation p { margin-top: .65rem; max-width: 35ch; color: var(--stage-muted); }
 .shortcut { display: inline-flex; gap: .26rem; margin-top: .85rem; }
 .shortcut kbd {
@@ -517,7 +517,7 @@ kbd { font: 660 .94em ui-monospace, monospace; white-space: nowrap; }
   grid-template-columns: minmax(0, .66fr) minmax(0, 1.17fr);
   gap: clamp(1.25rem, 4vw, 4rem);
 }
-.film-copy h2, .privacy h2, .install h2 { font-size: clamp(1.9rem, 3.1vw, 2.65rem); }
+.film-copy h2, .privacy h2, .install h2 { font-size: clamp(1.6rem, 2.55vw, 2.2rem); }
 .film-copy p, .install p:not(.context) { margin-top: .65rem; color: var(--secondary); max-width: 51ch; }
 .chapters { margin-top: 1.15rem; border-top: 1px solid var(--line); }
 .chapters a {
@@ -611,13 +611,12 @@ kbd { font: 660 .94em ui-monospace, monospace; white-space: nowrap; }
   .hero-media::after { background: linear-gradient(0deg, rgb(15 18 29 / 97%), rgb(15 18 29 / 78%) 46%, rgb(15 18 29 / 7%) 85%); }
   .hero-content { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; padding-top: 10.6rem; }
   .hero-copy { gap: .59rem; }
-  h1 { font-size: clamp(2.02rem, 8.25vw, 2.8rem); }
   .hero-summary { max-width: 40ch; line-height: 1.45; }
   .hero-preview { max-width: 24rem; width: 100%; }
   .workflows h2 { text-align: start; }
   .workflow-gallery, .product-layout, .film-inner, .privacy-inner, .install-intro, .install-grid { grid-template-columns: minmax(0, 1fr); }
   .workflow-tile { aspect-ratio: 1.7; }
-  .workflow-tile span { font-size: 1.24rem; }
+  .workflow-tile span { font-size: 1.15rem; }
   .stage-scene { min-height: 19.2rem; }
   .stage-explanation { min-height: 8.7rem; }
   .recording-bar { inset-inline: 1rem; }
