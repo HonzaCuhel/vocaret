@@ -1,33 +1,172 @@
-const video = document.querySelector("#demo-video");
-const playDemo = document.querySelector(".play-demo");
-const chapters = [...document.querySelectorAll("[data-chapter]")];
-const notes = document.querySelector(".workflow-notes");
-const workflows = [...notes.querySelectorAll("[data-workflow]")];
+const productDemo = document.querySelector("[data-product-demo]");
+const tabs = Array.from(productDemo.querySelectorAll('[role="tab"]'));
+const scenes = tabs.map((tab) => {
+  const panel = document.getElementById(tab.getAttribute("aria-controls"));
+  return {
+    panel,
+    duration: Number(panel.dataset.duration),
+    steps: Array.from(panel.querySelectorAll("[data-at], [data-until]"), (element) => ({
+      element,
+      start: Number(element.dataset.at || 0),
+      end: Number(element.dataset.until || Infinity),
+    })),
+  };
+});
+const play = productDemo.querySelector(".stage-play");
+const stopDemo = productDemo.querySelector(".stop-demo");
+const timeline = productDemo.querySelector(".stage-timeline");
+const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let activeIndex = 0;
+let elapsed = 0;
+let frame = 0;
+let playbackStart = 0;
+let playing = false;
 
-const sampleButton = document.querySelector(".sample-button");
-const sampleText = document.querySelector("#sample-text");
-sampleButton.hidden = false;
-sampleButton.addEventListener("click", () => {
-  const inserting = sampleText.hidden;
-  sampleText.hidden = !inserting;
-  sampleButton.setAttribute("aria-expanded", String(inserting));
-  sampleButton.textContent = inserting ? "Reset sample" : "Insert sample text";
+function paint(time) {
+  const scene = scenes[activeIndex];
+  elapsed = Math.max(0, Math.min(time, scene.duration));
+  for (const { element, start, end } of scene.steps) {
+    element.classList.toggle("pending", elapsed < start || elapsed >= end);
+  }
+  productDemo.dataset.speaking = String(activeIndex === 0 && playing && elapsed < 3600);
+  stopDemo.hidden = activeIndex !== 0 || elapsed >= 3600;
+  timeline.value = elapsed;
+  timeline.setAttribute("aria-valuetext", `${(elapsed / 1000).toFixed(1)} seconds`);
+}
+
+function updatePlayLabel() {
+  const complete = elapsed === scenes[activeIndex].duration;
+  const label = motion.matches
+    ? (complete ? "Show start" : "Show result")
+    : (playing ? "Pause" : (complete ? "Replay" : (elapsed ? "Resume" : "Play")));
+  if (play.textContent !== label) play.textContent = label;
+}
+
+function pause() {
+  window.cancelAnimationFrame(frame);
+  playing = false;
+  paint(elapsed);
+  updatePlayLabel();
+}
+
+function tick(now) {
+  paint(now - playbackStart);
+  if (elapsed < scenes[activeIndex].duration) {
+    frame = window.requestAnimationFrame(tick);
+  } else {
+    pause();
+  }
+}
+
+function start() {
+  if (elapsed === scenes[activeIndex].duration) elapsed = 0;
+  playbackStart = performance.now() - elapsed;
+  playing = true;
+  paint(elapsed);
+  updatePlayLabel();
+  frame = window.requestAnimationFrame(tick);
+}
+
+function showScene(index) {
+  window.cancelAnimationFrame(frame);
+  playing = false;
+  activeIndex = index;
+
+  scenes.forEach(({ panel }, sceneIndex) => {
+    const isActive = sceneIndex === index;
+    panel.hidden = !isActive;
+    tabs[sceneIndex].setAttribute("aria-selected", String(isActive));
+    tabs[sceneIndex].tabIndex = isActive ? 0 : -1;
+  });
+  const scene = scenes[index];
+  scene.panel.dataset.enhanced = "";
+  timeline.max = scene.duration;
+  paint(motion.matches ? scene.duration : 0);
+  if (motion.matches) updatePlayLabel();
+  else start();
+}
+
+productDemo.querySelector(".stage-tabs").hidden = false;
+productDemo.querySelector(".stage-controls").hidden = false;
+showScene(activeIndex);
+
+tabs.forEach((tab, index) => {
+  tab.addEventListener("click", () => showScene(index));
+  tab.addEventListener("keydown", (event) => {
+    const nextByKey = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    const next = nextByKey[event.key];
+    if (typeof next !== "number") return;
+    event.preventDefault();
+    showScene(next);
+    tabs[next].focus();
+  });
 });
 
-if (video?.canPlayType("video/mp4")) {
+play.addEventListener("click", () => {
+  if (motion.matches) {
+    const duration = scenes[activeIndex].duration;
+    paint(elapsed === duration ? 0 : duration);
+    updatePlayLabel();
+  } else if (playing) {
+    pause();
+  } else {
+    start();
+  }
+});
+
+stopDemo.addEventListener("click", () => {
+  elapsed = scenes[activeIndex].duration;
+  pause();
+  play.focus({ preventScroll: true });
+});
+
+timeline.addEventListener("focus", pause);
+timeline.addEventListener("input", () => {
+  const position = Number(timeline.value);
+  window.cancelAnimationFrame(frame);
+  playing = false;
+  paint(position);
+  updatePlayLabel();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && playing) pause();
+});
+
+if (motion.addEventListener) {
+  motion.addEventListener("change", () => {
+    pause();
+    if (motion.matches) {
+      paint(scenes[activeIndex].duration);
+      updatePlayLabel();
+    }
+  });
+}
+
+const video = document.querySelector("#demo-video");
+const playFilm = document.querySelector(".play-demo");
+const chapters = Array.from(document.querySelectorAll("[data-chapter]"));
+
+if (video && video.canPlayType("video/mp4")) {
   video.controls = false;
-  playDemo.hidden = false;
+  playFilm.hidden = false;
 
   const playFrom = (time, fallback) => {
+    if (playing) pause();
     video.controls = true;
-    playDemo.hidden = true;
+    playFilm.hidden = true;
     video.currentTime = time;
     video.play().catch((error) => {
       if (error.name === "NotSupportedError") window.location.assign(fallback);
     });
   };
 
-  playDemo.addEventListener("click", () => {
+  playFilm.addEventListener("click", () => {
     playFrom(0, chapters[0].href);
     video.focus({ preventScroll: true });
   });
@@ -36,11 +175,6 @@ if (video?.canPlayType("video/mp4")) {
     let active = chapters[0];
     for (const chapter of chapters) {
       if (Number(chapter.dataset.chapter) <= video.currentTime) active = chapter;
-    }
-    if (!notes.contains(document.activeElement)) {
-      for (const workflow of workflows) {
-        workflow.hidden = workflow.dataset.workflow !== active.dataset.chapter;
-      }
     }
     for (const chapter of chapters) {
       if (chapter === active) {
@@ -60,7 +194,6 @@ if (video?.canPlayType("video/mp4")) {
   }
   video.addEventListener("timeupdate", updateChapter);
   video.addEventListener("seeked", updateChapter);
-  updateChapter();
 }
 
 const copy = document.querySelector("[data-copy]");
