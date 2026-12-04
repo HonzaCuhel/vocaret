@@ -26,6 +26,7 @@ public final class SettingsStore: @unchecked Sendable {
         static let pauseMediaWhileRecording = "pauseMediaWhileRecording"
         static let appearance = "appearance"
         static let asrEngine = "asrEngine"
+        static let offlineDictation = "offlineDictation"
         static let sonioxRegion = "sonioxRegion"
         static let uiLanguage = "uiLanguage"
         static let keepModelLoaded = "keepModelLoaded"
@@ -116,6 +117,16 @@ public final class SettingsStore: @unchecked Sendable {
             }
         }
         set { defaults.set(newValue, forKey: Key.asrEngine) }
+    }
+
+    public var offlineDictation: Bool {
+        get { boolValue(Key.offlineDictation, default: false) }
+        set { defaults.set(newValue, forKey: Key.offlineDictation) }
+    }
+
+    var dictationEngine: String {
+        let engine = asrEngine
+        return offlineDictation && engine == "soniox" ? "nemotron" : engine
     }
 
     /// Soniox processing region. EU is the privacy-preserving default for this

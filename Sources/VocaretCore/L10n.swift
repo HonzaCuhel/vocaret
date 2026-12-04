@@ -247,6 +247,8 @@ public enum L10n {
         "Appearance": "Vzhled", "Follow System": "Podle systému", "Light": "Světlý", "Dark": "Tmavý",
         "Interface language": "Jazyk rozhraní", "System": "Systémový",
         "Live · Soniox": "Živě · Soniox", "Local transcription": "Lokální přepis",
+        "Use local Nemotron for live dictation": "Živé diktování přes lokální Nemotron",
+        "Dictation stays on your Mac. Meetings still use Soniox.": "Diktát zůstává na Macu. Schůzky dál používají Soniox.",
         "Release to insert": "Puštěním vložíš", "Press to insert": "Stiskem vložíš", "Esc cancels": "Esc zruší",
         "Finalizing…": "Dokončuji…", "Transcribing locally…": "Přepisuji lokálně…",
         "Cleaning with local AI…": "Upravuji lokální AI…", "Cloud unavailable · Local fallback": "Cloud nedostupný · lokální dokončení",

@@ -60,8 +60,8 @@ public final class AppModel: ObservableObject {
         llmAvailable = LLMCleaner.serverBinaryPresent()
         Task {
             let settings = SettingsStore.shared
-            let target = ModelLifecyclePolicy.preloadTarget(engine: settings.asrEngine)
-            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.asrEngine,
+            let target = ModelLifecyclePolicy.preloadTarget(engine: settings.dictationEngine)
+            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.dictationEngine,
                 keepLoaded: settings.keepModelLoaded)
             speechEngineReady = target != .none && !preloads
                 ? true

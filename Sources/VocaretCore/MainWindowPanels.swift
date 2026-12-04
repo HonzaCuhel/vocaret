@@ -266,6 +266,11 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            if settings.asrEngine == "soniox" {
+                Toggle(L("Use local Nemotron for live dictation"), isOn: $settings.offlineDictation)
+                    .help(L("Dictation stays on your Mac. Meetings still use Soniox."))
+            }
+
             Picker(L("Spoken language"), selection: $settings.language) {
                 Text(L("Auto-detect")).tag("auto")
                 ForEach(L10n.detectableLanguages, id: \.code) { language in
@@ -709,6 +714,7 @@ struct SettingsSnapshot: Equatable {
     var pauseMedia = SettingsStore.shared.pauseMediaWhileRecording
     var appearance = SettingsStore.shared.appearance
     var asrEngine = SettingsStore.shared.asrEngine
+    var offlineDictation = SettingsStore.shared.offlineDictation
     var sonioxRegion = SettingsStore.shared.sonioxRegion
     var uiLanguage = SettingsStore.shared.uiLanguage
     var cleanDictation = SettingsStore.shared.cleanDictation
@@ -728,6 +734,12 @@ struct SettingsSnapshot: Equatable {
         if language != old.language { s.language = language }
         if autoLanguages != old.autoLanguages { s.autoLanguages = autoLanguages }
         if asrEngine != old.asrEngine { s.asrEngine = asrEngine }
+        if offlineDictation != old.offlineDictation {
+            s.offlineDictation = offlineDictation
+            if offlineDictation && !CaptureState.isActive {
+                Task { await Transcriber.shared.preloadForDictation() }
+            }
+        }
         if asrEngine != old.asrEngine
             || (asrEngine == "nemotron" && (language != old.language || autoLanguages != old.autoLanguages)) {
             Task { await Transcriber.shared.selectEngine(asrEngine) }

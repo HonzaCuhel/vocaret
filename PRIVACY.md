@@ -10,7 +10,8 @@ the Mac. Speech recognition uses Core ML. Normal dictation makes no additional A
 formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
 With **Soniox selected**, Vocaret opens an authenticated WebSocket to the chosen Soniox EU or
-US endpoint while dictation is active. The API key must belong to a project in
+US endpoint while cloud dictation is active. **Use local Nemotron for live dictation**
+keeps dictation audio on the Mac while Soniox remains selected for meetings. The API key must belong to a project in
 that same region; Soniox notes that regional access may require contacting its
 support. Vocaret sends 16 kHz microphone audio plus
 language hints and your vocabulary terms, and receives partial/final transcript
@@ -20,7 +21,9 @@ can still be recognized. An explicit language selection remains restrictive.
 Cloud dictation stores a recovery WAV in a unique mode-0700 temporary directory
 instead of retaining all audio in RAM. It is removed after completion,
 cancellation or orderly termination; a crash can leave a temporary file until
-system cleanup. Local fallback reads this WAV incrementally; a cloud failure
+system cleanup. If Vocaret cannot create the recovery file at startup, it uses
+local in-memory dictation when the selected language supports local recognition.
+Local fallback reads a saved WAV incrementally; a cloud failure
 does not upload it elsewhere. If a compatible Nemotron model is already
 cached, it can also show local captions while a Soniox connection is slow.
 This preview stays on the Mac. Soniox documents no storage for

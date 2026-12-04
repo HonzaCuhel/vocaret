@@ -52,12 +52,13 @@ public actor Transcriber {
 
     public var isReady: Bool {
         get async {
-            switch ModelLifecyclePolicy.preloadTarget(engine: SettingsStore.shared.asrEngine) {
+            let settings = SettingsStore.shared
+            let engine = settings.dictationEngine
+            switch ModelLifecyclePolicy.preloadTarget(engine: engine) {
             case .none:
                 return (try? await AsyncAPIKeyAccess.shared.load(.soniox)) != nil
             case .parakeet, .nemotron:
-                let settings = SettingsStore.shared
-                switch Self.decoder(for: settings.asrEngine, selected: settings.language, allowed: settings.autoLanguages) {
+                switch Self.decoder(for: engine, selected: settings.language, allowed: settings.autoLanguages) {
                 case .parakeet:
                     return await ParakeetEngine.shared.isReady
                 case .nemotron(let language):
@@ -77,14 +78,14 @@ public actor Transcriber {
     func preloadForDictation() async {
         let settings = SettingsStore.shared
         guard settings.keepModelLoaded else { return }
-        let engine = settings.asrEngine
+        let engine = settings.dictationEngine
         beginPreparation()
         defer { endPreparation() }
         if engine == "nemotron", let language = nemotronLanguage {
             if await NemotronEngine.shared.prepareStreaming(language: language) { return }
             guard language == nemotronLanguage else { return }
         }
-        guard engine == settings.asrEngine, settings.keepModelLoaded, !Task.isCancelled else { return }
+        guard engine == settings.dictationEngine, settings.keepModelLoaded, !Task.isCancelled else { return }
         await prepare(engine: engine)
     }
 
