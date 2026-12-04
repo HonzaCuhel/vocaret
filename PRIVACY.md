@@ -15,9 +15,11 @@ keeps dictation audio on the Mac while Soniox remains selected for meetings. The
 that same region; Soniox notes that regional access may require contacting its
 support. Vocaret sends 16 kHz microphone audio plus
 language hints and your vocabulary terms, and receives partial/final transcript
-tokens using `stt-rt-v6`. In automatic mode with no explicit language list, hints
-come from supported macOS preferred languages and remain soft, so other languages
-can still be recognized. An explicit language selection remains restrictive.
+tokens using `stt-rt-v6`. With automatic detection and no saved language
+preference, cloud dictation restricts recognition to macOS preferred languages
+when Czech is among them. Other macOS language lists are soft hints. Choose
+**All supported languages** for unrestricted recognition, or select a specific
+language or list. Soniox applies language restrictions on a best-effort basis.
 Cloud dictation stores a recovery WAV in a unique mode-0700 temporary directory
 instead of retaining all audio in RAM. It is removed after completion,
 cancellation or orderly termination; a crash can leave a temporary file until
@@ -102,6 +104,12 @@ summaries may be sent back to that same provider to produce a final summary.
 When the selected provider fails, Vocaret preserves the raw transcript and marks
 the summary incomplete; it does not silently switch to local Qwen. Local Qwen is
 used only when selected. Turning off meeting notes skips both providers.
+
+The optional [meeting MCP server](docs/meetings-mcp.md) reads saved Markdown
+through a local process when the connected client calls it. The MCP server
+neither indexes the files nor makes network requests. A client may provide
+returned notes to its selected model. Check the client's data handling before
+asking it to read a private meeting.
 
 ## What is stored on your Mac, and where
 

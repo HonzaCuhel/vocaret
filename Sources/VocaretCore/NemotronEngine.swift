@@ -132,12 +132,18 @@ actor NemotronEngine {
         var preRoll: [Float] = []
         var committed = ""
         var last = ""
+        var segmentSamples = 0
+        var lastTokenTime: Double?
+        var mayOverlapReplaySeam = false
+        var gaps: [StreamingSpeechGap] = []
+        var lastCandidateStart = -LiveAudioChunkBuffer.packetSamples
         for await packet in buffer.stream {
             try Task.checkCancellation()
             if buffer.hasOverflowed { return nil }
             let rms = (packet.reduce(Float.zero) { $0 + $1 * $1 } / Float(packet.count)).squareRoot()
             peakEnergy = max(peakEnergy, rms)
-            let isQuiet = rms < (SpeechPause.speechThreshold(peakEnergy: peakEnergy) ?? SpeechPause.absoluteThreshold)
+            let threshold = SpeechPause.speechThreshold(peakEnergy: peakEnergy) ?? SpeechPause.absoluteThreshold
+            let isQuiet = rms < threshold
             if !utteranceActive {
                 if isQuiet {
                     preRoll = packet
@@ -145,30 +151,72 @@ actor NemotronEngine {
                 }
                 if !preRoll.isEmpty {
                     try await Self.append(preRoll, using: audio, to: streamingManager)
+                    segmentSamples = preRoll.count
                     preRoll.removeAll()
                 }
                 utteranceActive = true
             }
             quietSamples = isQuiet ? quietSamples + packet.count : 0
+            if language == .auto {
+                for index in gaps.indices { gaps[index].append(packet, voiced: !isQuiet) }
+                if let offset = StreamingSpeechGap.quietOffset(in: packet, threshold: threshold),
+                   segmentSamples + offset - lastCandidateStart >= LiveAudioChunkBuffer.packetSamples {
+                    lastCandidateStart = segmentSamples + offset
+                    var gap = StreamingSpeechGap(start: lastCandidateStart)
+                    gap.append(Array(packet.dropFirst(offset)), voiced: false)
+                    gaps.append(gap)
+                }
+            }
+            segmentSamples += packet.count
             try await Self.append(packet, using: audio, to: streamingManager)
 
-            let tail: String
+            var tail: String
             if quietSamples >= pauseSamples {
                 // Start acoustic and language context afresh at a natural pause.
                 // The RNNT decoder otherwise carries the preceding language across it.
                 tail = ""
                 let segment = Transcriber.sanitize(try await streamingManager.finish())
-                committed = Self.join(committed, segment)
+                committed = Self.join(committed, segment, mergingReplaySeam: mayOverlapReplaySeam)
                 try await streamingManager.reset()
                 quietSamples = 0
                 peakEnergy = 0
                 utteranceActive = false
+                segmentSamples = 0
+                lastTokenTime = nil
+                mayOverlapReplaySeam = false
+                gaps.removeAll(keepingCapacity: true)
+                lastCandidateStart = -LiveAudioChunkBuffer.packetSamples
             } else {
                 try await streamingManager.processBufferedAudio()
-                _ = await streamingManager.consumeTokenTimings()
+                let tokens = await streamingManager.consumeTokenTimings()
+                lastTokenTime = Self.lastWordTokenTime(in: tokens) ?? lastTokenTime
                 tail = await streamingManager.getPartialTranscript()
+                gaps.removeAll { $0.isCovered(by: lastTokenTime) }
+                let candidate = gaps.first { $0.isMature && $0.hasSustainedSpeech }
+                gaps.removeAll(where: \.isMature)
+                if let candidate {
+                    // The recognizer can stay silent across a rapid change
+                    // of language. Start at the observed pause and replay
+                    // only the uncovered speech through the same model.
+                    let prefix = Transcriber.sanitize(tail)
+                    if !prefix.isEmpty {
+                        committed = Self.join(committed, prefix, mergingReplaySeam: mayOverlapReplaySeam)
+                        mayOverlapReplaySeam = candidate.mayOverlap(with: lastTokenTime)
+                        try await streamingManager.reset()
+                        for packet in candidate.packets {
+                            try Task.checkCancellation()
+                            try await Self.append(packet, using: audio, to: streamingManager)
+                        }
+                        segmentSamples = candidate.sampleCount
+                        gaps.removeAll(keepingCapacity: true)
+                        lastCandidateStart = -LiveAudioChunkBuffer.packetSamples
+                        try await streamingManager.processBufferedAudio()
+                        lastTokenTime = Self.lastWordTokenTime(in: await streamingManager.consumeTokenTimings())
+                        tail = await streamingManager.getPartialTranscript()
+                    }
+                }
             }
-            let text = Self.join(committed, tail)
+            let text = Self.join(committed, tail, mergingReplaySeam: mayOverlapReplaySeam)
             try Task.checkCancellation()
             if !text.isEmpty, text != last {
                 last = text
@@ -179,7 +227,7 @@ actor NemotronEngine {
         if buffer.hasOverflowed { return nil }
         if utteranceActive {
             let tail = Transcriber.sanitize(try await streamingManager.finish())
-            committed = Self.join(committed, tail)
+            committed = Self.join(committed, tail, mergingReplaySeam: mayOverlapReplaySeam)
         }
         try Task.checkCancellation()
         return committed
@@ -195,9 +243,29 @@ actor NemotronEngine {
         try await manager.appendAudio(audio)
     }
 
-    private static func join(_ committed: String, _ tail: String) -> String {
+    private static func lastWordTokenTime(in timings: [TokenTiming]) -> Double? {
+        timings.last { timing in timing.token.contains { $0.isLetter || $0.isNumber } }?.startTime
+    }
+
+    static func join(_ committed: String, _ tail: String, mergingReplaySeam: Bool) -> String {
         if committed.isEmpty { return tail }
         if tail.isEmpty { return committed }
+        guard mergingReplaySeam else { return committed + " " + tail }
+
+        func key(_ word: Substring) -> String {
+            word.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        let before = committed.split(whereSeparator: \.isWhitespace).suffix(2).map(key)
+        let after = tail.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+        let afterKeys = after.prefix(2).map(key)
+        // A short timestamp margin admits the tail of the preceding word.
+        // Remove an exact overlap only when the prior decoder reached the seam.
+        for count in stride(from: min(before.count, afterKeys.count), to: 0, by: -1) {
+            let leading = afterKeys.prefix(count)
+            guard leading.allSatisfy({ !$0.isEmpty }), before.suffix(count).elementsEqual(leading) else { continue }
+            let remainder = tail[after[count - 1].endIndex...].trimmingCharacters(in: .whitespacesAndNewlines)
+            return remainder.isEmpty ? committed : committed + " " + remainder
+        }
         return committed + " " + tail
     }
 
@@ -258,5 +326,46 @@ actor NemotronEngine {
         guard owner == offlineGeneration else { throw CancellationError() }
         manager = loaded
         return loaded
+    }
+}
+
+/// A bounded checkpoint at a quiet packet. Wait for the model's 560 ms
+/// look-ahead and for new voiced audio before classifying a gap as missed.
+private struct StreamingSpeechGap {
+    let start: Int
+    private(set) var packets: [[Float]] = []
+    private(set) var sampleCount = 0
+    private var voicedSamples = 0
+
+    init(start: Int) { self.start = start }
+
+    var isMature: Bool { sampleCount >= 22_400 }
+    var hasSustainedSpeech: Bool { voicedSamples >= 9_600 }
+
+    static func quietOffset(in packet: [Float], threshold: Float) -> Int? {
+        let half = packet.count / 2
+        guard half > 0 else { return nil }
+        let quietSquared = threshold * threshold
+        if packet[..<half].reduce(0, { $0 + $1 * $1 }) < Float(half) * quietSquared { return 0 }
+        if packet[half...].reduce(0, { $0 + $1 * $1 }) < Float(packet.count - half) * quietSquared { return half }
+        return nil
+    }
+
+    mutating func append(_ packet: [Float], voiced: Bool) {
+        packets.append(packet)
+        sampleCount += packet.count
+        if voiced { voicedSamples += packet.count }
+    }
+
+    func isCovered(by tokenStart: Double?) -> Bool {
+        guard let tokenStart else { return false }
+        // Tokens at the boundary can be the end of the preceding word.
+        let seamMargin = 2 * LiveAudioChunkBuffer.packetSamples
+        return tokenStart * MicRecorder.transcriptionSampleRate >= Double(start + seamMargin)
+    }
+
+    func mayOverlap(with tokenStart: Double?) -> Bool {
+        guard let tokenStart else { return false }
+        return tokenStart * MicRecorder.transcriptionSampleRate >= Double(start)
     }
 }
