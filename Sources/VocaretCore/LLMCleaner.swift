@@ -125,7 +125,7 @@ public actor LLMCleaner {
     /// Long recordings do not need to keep the local notes/dictation model
     /// resident. A server working on an existing request can finish normally.
     func releaseIdleServerForMeeting() {
-        guard inFlightRequests == 0, processBox.hasTarget, !processBox.isAdopted else { return }
+        guard inFlightRequests == 0, startupTask == nil, processBox.hasTarget, !processBox.isAdopted else { return }
         idleShutdownTask?.cancel()
         idleShutdownTask = nil
         terminateOwnedServer()
@@ -255,10 +255,15 @@ public actor LLMCleaner {
     /// A partial model response is a failure, not a completed summary. The
     /// generator retains earlier part notes and the caller retains raw audio/text.
     func completeMeetingNotes(system: String, user: String, maxTokens: Int, timeout: TimeInterval) async throws -> String {
-        let availableTokens = Self.meetingContextTokens - Self.estimatedTokens(system + user) - 512
+        let instructions = system + """
+
+        Use each speaker label exactly as written. Include a person's role, an owner, a deadline or
+        a condition only where the supplied text explicitly states it. Omit unsupported details.
+        """
+        let availableTokens = Self.meetingContextTokens - Self.estimatedTokens(instructions + user) - 512
         guard availableTokens >= 512 else { throw MeetingNotesFailure.transcriptTooLarge }
         let output = try await chat(
-            system: system, user: user, maxTokens: min(maxTokens, availableTokens), timeout: timeout,
+            system: instructions, user: user, maxTokens: min(maxTokens, availableTokens), timeout: timeout,
             workload: .meetingNotes
         )
         guard !output.truncated, !output.text.isEmpty else { throw MeetingNotesFailure.incompleteResponse }
@@ -394,23 +399,48 @@ public actor LLMCleaner {
         }
     }
 
-    /// In-flight startup. The actor is reentrant at each `await` in the
-    /// health-poll loop; without this, a dictation cleanup arriving while a
-    /// meeting's server is booting would spawn a second llama-server.
-    private var startupTask: Task<Void, Error>?
+    /// Share a single startup while allowing each request to stop waiting at its own deadline.
+    private var startupTask: Task<Void, Never>?
+    private var startupWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
 
     private func ensureServerRunning(workload: Workload) async throws {
         idleShutdownTask?.cancel()
         idleShutdownTask = nil
 
-        if let startupTask {
-            try await startupTask.value
-            return
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
+                guard !Task.isCancelled else {
+                    waiter.resume(throwing: CancellationError())
+                    return
+                }
+                startupWaiters[id] = waiter
+                if startupTask == nil {
+                    startupTask = Task { await runStartup(workload: workload) }
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelStartupWaiter(id) }
         }
-        let task = Task<Void, Error> { [self] in try await self.startServerIfNeeded(workload: workload) }
-        startupTask = task
-        defer { startupTask = nil }
-        try await task.value
+    }
+
+    private func cancelStartupWaiter(_ id: UUID) {
+        startupWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+    }
+
+    private func runStartup(workload: Workload) async {
+        let result: Result<Void, Error>
+        do {
+            try await startServerIfNeeded(workload: workload)
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        let waiters = startupWaiters.values
+        startupWaiters.removeAll()
+        startupTask = nil
+        for waiter in waiters { waiter.resume(with: result) }
+        if workload == .meetingNotes, waiters.isEmpty { finishMeetingNotes() }
     }
 
     private func startServerIfNeeded(workload: Workload) async throws {

@@ -283,6 +283,44 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         XCTAssertEqual(requests.count, 2)
     }
 
+    func testLocalNotesKeepEveryPartWhenTheyRequireMultipleMerges() async throws {
+        let note = "## Decisions\n" + String(repeating: "Specific decision with a timestamp. ", count: 70)
+        let local = LocalMeetingStub(output: note)
+        let transcript = (1...3).map { "**Speaker \($0):** " + String(repeating: "detail ", count: 9) }
+            .joined(separator: "\n\n")
+        let result = await MeetingNotesGenerator(transport: MeetingResponsesStub(outputs: []),
+                                                localCompletion: local.completion,
+                                                limits: .init(transcriptBytes: 100))
+            .generate(markdownTranscript: transcript, provider: .local)
+
+        XCTAssertTrue(result.isComplete)
+        XCTAssertEqual(result.completedParts, 3)
+        XCTAssertEqual(result.totalParts, 3)
+        let markdown = try XCTUnwrap(result.markdown)
+        let section = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(markdown, (1...3).map { "### Transcript part \($0)\n\n\(section)" }.joined(separator: "\n\n"))
+        let requests = await local.requests
+        XCTAssertEqual(requests.count, 3)
+    }
+
+    func testIncompleteLocalMergeKeepsAllCompletedParts() async throws {
+        let transcript = (1...2).map { "**Speaker \($0):** " + String(repeating: "detail ", count: 9) }
+            .joined(separator: "\n\n")
+        let generator = MeetingNotesGenerator(transport: MeetingResponsesStub(outputs: []),
+            localCompletion: { system, _, _, _ in
+                if system == LLMPrompts.meetingMergeSystem { throw MeetingNotesFailure.incompleteResponse }
+                return "## Decisions\nA complete part."
+            }, limits: .init(transcriptBytes: 100))
+
+        let result = await generator.generate(markdownTranscript: transcript, provider: .local)
+
+        XCTAssertTrue(result.isComplete)
+        XCTAssertEqual(result.completedParts, 2)
+        let markdown = try XCTUnwrap(result.markdown)
+        XCTAssertTrue(markdown.contains("### Transcript part 1\n\n## Decisions"))
+        XCTAssertTrue(markdown.contains("### Transcript part 2\n\n## Decisions"))
+    }
+
     func testMeetingPromptsPreserveDiarizedIdentitiesAndTreatTextAsData() {
         for prompt in [LLMPrompts.meetingSystem, LLMPrompts.meetingPartSystem, LLMPrompts.meetingMergeSystem] {
             XCTAssertTrue(prompt.contains("Speaker 1"))
@@ -313,8 +351,11 @@ private actor SlowLocalMeetingStub {
 }
 
 private actor LocalMeetingStub {
+    private let output: String
     private(set) var requests: [(system: String, user: String, maxTokens: Int)] = []
     var calls: Int { requests.count }
+
+    init(output: String = "## Summary\n- Local notes.") { self.output = output }
 
     nonisolated var completion: MeetingNotesGenerator.LocalCompletion {
         { @Sendable [self] system, user, maxTokens, timeout in
@@ -324,7 +365,7 @@ private actor LocalMeetingStub {
 
     func complete(system: String, user: String, maxTokens: Int, timeout: TimeInterval) async throws -> String {
         requests.append((system: system, user: user, maxTokens: maxTokens))
-        return "## Summary\n- Local notes."
+        return output
     }
 }
 

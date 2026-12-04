@@ -64,6 +64,7 @@ struct MeetingNotesGenerator: Sendable {
     static let localTranscriptBytes = 5_500
     private static let localRewriteBytes = 2_500
     private static let localMergeBytes = 7_000
+    private static let localMergeTimeout: TimeInterval = 45
 
     private let transport: any OpenAIResponsesTransport
     private let endpoint: URL
@@ -139,48 +140,62 @@ struct MeetingNotesGenerator: Sendable {
                 partials.append(notes)
             }
 
-            // A single unbounded final merge used to overflow the local model.
-            // Merge consecutive groups instead, reducing the count every round.
-            // Retain the original complete part notes until the final merge has
-            // succeeded, so any failure can return all already processed parts.
+            // Cloud can reduce consecutive groups. Local notes only attempt
+            // one bounded merge; full part notes remain usable on their own.
             var level = partials
-            while level.count > 1 {
-                let groups = try mergeGroups(level, maxBytes: mergeBytes)
-                guard groups.count < level.count else { throw MeetingNotesFailure.reductionLimit }
+            reduce: while level.count > 1 {
+                guard let groups = mergeGroups(level, maxBytes: mergeBytes), groups.count < level.count else {
+                    if isLocal { break }
+                    throw MeetingNotesFailure.reductionLimit
+                }
+                if isLocal, groups.count > 1 { break }
                 var next: [String] = []
                 for group in groups {
                     if group.count == 1 {
                         next.append(group[0])
                     } else {
                         let isFinal = groups.count == 1
-                        let maxTokens = isLocal ? (isFinal ? 2_048 : 1_280) : (isFinal ? 4_096 : 2_048)
-                        let notes = try await complete(
-                            system: LLMPrompts.meetingMergeSystem,
-                            input: LLMPrompts.meetingMergeUser(partials: group),
-                            provider: provider, apiKey: key, maxTokens: maxTokens,
-                            requestCount: &requestCount, deadline: deadline
-                        )
-                        next.append(notes)
+                        let maxTokens = isLocal || !isFinal ? 2_048 : 4_096
+                        let mergeDeadline = isLocal
+                            ? min(deadline, ContinuousClock.now.advanced(by: .seconds(Self.localMergeTimeout)))
+                            : deadline
+                        do {
+                            let notes = try await complete(
+                                system: LLMPrompts.meetingMergeSystem,
+                                input: LLMPrompts.meetingMergeUser(partials: group),
+                                provider: provider, apiKey: key, maxTokens: maxTokens,
+                                requestCount: &requestCount, deadline: mergeDeadline
+                            )
+                            next.append(notes)
+                        } catch {
+                            guard isLocal, !Task.isCancelled, Self.failure(for: error) != .cancelled else { throw error }
+                            break reduce
+                        }
                     }
                 }
                 level = next
             }
+            try Task.checkCancellation()
             return MeetingNotesResult(
-                markdown: level.first, failure: nil, completedParts: partials.count, totalParts: totalParts
+                markdown: level.count == 1 ? level[0] : Self.markdownByPart(partials), failure: nil,
+                completedParts: partials.count, totalParts: totalParts
             )
         } catch {
             let failure = Self.failure(for: error)
             // Only the failure category is logged; never the transcript, API
             // response body, request or credential.
             Log.warn("Meeting notes incomplete: \(failure.localizedDescription)")
-            let savedPartNotes = partials.isEmpty ? nil : partials.enumerated().map {
-                "### Transcript part \($0.offset + 1)\n\n\($0.element)"
-            }.joined(separator: "\n\n")
             return MeetingNotesResult(
-                markdown: savedPartNotes, failure: failure,
+                markdown: partials.isEmpty ? nil : Self.markdownByPart(partials), failure: failure,
                 completedParts: partials.count, totalParts: totalParts
             )
         }
+    }
+
+    private static func markdownByPart(_ notes: [String]) -> String {
+        notes.enumerated().map {
+            "### Transcript part \($0.offset + 1)\n\n\($0.element)"
+        }.joined(separator: "\n\n")
     }
 
     /// Split at turn boundaries where possible. An unusually long turn is
@@ -243,12 +258,12 @@ struct MeetingNotesGenerator: Sendable {
         return result
     }
 
-    private func mergeGroups(_ notes: [String], maxBytes: Int) throws -> [[String]] {
+    private func mergeGroups(_ notes: [String], maxBytes: Int) -> [[String]]? {
         var groups: [[String]] = []
         var current: [String] = []
         for note in notes {
             guard LLMPrompts.meetingMergeUser(partials: [note]).utf8.count <= maxBytes else {
-                throw MeetingNotesFailure.reductionLimit
+                return nil
             }
             let candidate = current + [note]
             if !current.isEmpty, LLMPrompts.meetingMergeUser(partials: candidate).utf8.count > maxBytes {
