@@ -32,11 +32,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             MainWindowController.shared.show()
         }
 
-        // Nemotron is loaded on first use, including when Soniox needs it for recovery.
+        // A cached stream can warm up in the background after an explicit
+        // offline dictation selection. The usual idle timer still unloads it.
+        let settings = SettingsStore.shared
+        if settings.offlineDictation, settings.asrEngine == "soniox", settings.keepModelLoaded,
+           NemotronEngine.hasCachedStreamingModel(in: settings.modelsDir) {
+            Task { await Transcriber.shared.preloadForDictation() }
+        }
+
         Task { @MainActor in
             let settings = SettingsStore.shared
-            let target = ModelLifecyclePolicy.preloadTarget(engine: settings.asrEngine)
-            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.asrEngine,
+            let target = ModelLifecyclePolicy.preloadTarget(engine: settings.dictationEngine)
+            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.dictationEngine,
                 keepLoaded: settings.keepModelLoaded)
             if preloads {
                 await Transcriber.shared.preloadForDictation()

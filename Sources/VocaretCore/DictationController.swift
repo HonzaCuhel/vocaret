@@ -46,6 +46,9 @@ struct DictationGestureState {
 /// Hotkey → record → transcribe → (optionally clean) → paste at caret.
 @MainActor
 public final class DictationController {
+    typealias LocalStream = (LiveAudioChunkBuffer, NemotronUnifiedLanguage,
+        @escaping @Sendable (String) async -> Void) async throws -> String?
+
     public enum State: Equatable {
         case idle
         case recording
@@ -93,6 +96,7 @@ public final class DictationController {
     private var finishingRecoveryRecording: DictationRecoveryRecording?
     private let makeLiveSession: ((SonioxConfiguration) -> any LiveTranscriptionSession)?
     private let loadSonioxKey: () async throws -> String?
+    private let localStream: LocalStream?
     private let vocabulary: () -> Vocabulary
 
 
@@ -101,6 +105,7 @@ public final class DictationController {
         requestMicrophone = { await Permissions.requestMicrophone() }
         makeLiveSession = nil
         loadSonioxKey = { try await AsyncAPIKeyAccess.shared.load(.soniox) }
+        localStream = nil
         vocabulary = { .shared }
     }
 
@@ -108,11 +113,13 @@ public final class DictationController {
          recorder: any DictationMicrophone = MicRecorder(),
          makeLiveSession: @escaping (SonioxConfiguration) -> any LiveTranscriptionSession = { SonioxTranscriber(configuration: $0) },
          loadSonioxKey: @escaping () async throws -> String? = { try await AsyncAPIKeyAccess.shared.load(.soniox) },
-         vocabulary: @escaping () -> Vocabulary = { .shared }) {
+         vocabulary: @escaping () -> Vocabulary = { .shared },
+         localStream: LocalStream? = nil) {
         self.requestMicrophone = requestMicrophone
         self.recorder = recorder
         self.makeLiveSession = makeLiveSession
         self.loadSonioxKey = loadSonioxKey
+        self.localStream = localStream
         self.vocabulary = vocabulary
     }
 
@@ -255,7 +262,7 @@ public final class DictationController {
                 return
             }
             guard state == .idle else { return }
-            recordingEngine = SettingsStore.shared.asrEngine
+            recordingEngine = SettingsStore.shared.dictationEngine
             guard recordingEngine == "soniox" || Transcriber.configuredDecoder(for: recordingEngine) != nil else {
                 HUD.shared.flash(TranscriberError.unsupportedLanguage.localizedDescription, seconds: 5)
                 return
@@ -270,34 +277,7 @@ public final class DictationController {
             MediaPauser.shared.pauseIfPlaying()
             let captureStart = ContinuousClock.now
             do {
-                if recordingEngine == "soniox" {
-                    let recording = try DictationRecoveryRecording()
-                    recoveryRecording = recording
-                    let buffer = LiveAudioChunkBuffer(capacity: 120)
-                    liveAudioBuffer = buffer
-                    recorder.onSamples = { buffer.yield($0) }
-                    try recorder.startToFile(url: recording.url)
-                    // Audio is disk-backed from the first callback. The cloud
-                    // task owns the connection, feed, and final transcript.
-                    liveAudioTask = Task { [weak self] in
-                        guard let self else { throw CancellationError() }
-                        return try await self.streamDictation(owner: owner, buffer: buffer)
-                    }
-                } else {
-                    let settings = SettingsStore.shared
-                    if recordingEngine == "nemotron",
-                       let language = NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) {
-                        // Keep up to a minute of audio while Core ML brings up a cold model.
-                        let buffer = LiveAudioChunkBuffer(capacity: 600)
-                        liveAudioBuffer = buffer
-                        recorder.onSamples = { buffer.yield($0) }
-                        liveAudioTask = Task { [weak self] in
-                            guard let self else { throw CancellationError() }
-                            return try await self.streamLocalDictation(owner: owner, language: language, buffer: buffer)
-                        }
-                    }
-                    try recorder.startInMemory()
-                }
+                try startCapture(owner: owner)
             } catch {
                 guard startupGeneration == owner, !Task.isCancelled else { return }
                 cancelLiveCapture()
@@ -305,6 +285,8 @@ public final class DictationController {
                 recoveryRecording = nil
                 MediaPauser.shared.resumeIfPaused()
                 SoundPlayer.play(.error)
+                let details = error as NSError
+                Log.error("Dictation capture start failed (\(details.domain):\(details.code))")
                 HUD.shared.flash("Could not start recording: \(error.localizedDescription)")
                 return
             }
@@ -327,6 +309,59 @@ public final class DictationController {
                 finish(trigger: .releaseDuringStartup)
             }
         }
+    }
+
+    private func startCapture(owner: Int) throws {
+        if recordingEngine == "soniox" {
+            do {
+                try startCloudCapture(owner: owner)
+                return
+            } catch {
+                let fallback = Transcriber.localRecoveryEngine
+                guard Self.isRecordingStorageError(error), Transcriber.configuredDecoder(for: fallback) != nil else {
+                    throw error
+                }
+                cancelLiveCapture()
+                recordingEngine = fallback
+                Log.warn("Temporary dictation audio unavailable; starting local capture in memory")
+            }
+        }
+
+        let settings = SettingsStore.shared
+        let language = recordingEngine == "nemotron"
+            ? NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) : nil
+        let buffer = language.map { _ in LiveAudioChunkBuffer(capacity: 600) }
+        liveAudioBuffer = buffer
+        if let buffer { recorder.onSamples = { buffer.yield($0) } }
+        try recorder.startInMemory()
+        if let language, let buffer {
+            liveAudioTask = Task { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.streamLocalDictation(owner: owner, language: language, buffer: buffer)
+            }
+        }
+    }
+
+    private func startCloudCapture(owner: Int) throws {
+        let recording: DictationRecoveryRecording
+        do { recording = try DictationRecoveryRecording() }
+        catch { throw AudioCaptureError.recordingStorageUnavailable(error) }
+        let buffer = LiveAudioChunkBuffer(capacity: 120)
+        liveAudioBuffer = buffer
+        recorder.onSamples = { buffer.yield($0) }
+        try recorder.startToFile(url: recording.url)
+        recoveryRecording = recording
+        liveAudioTask = Task { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await self.streamDictation(owner: owner, buffer: buffer)
+        }
+    }
+
+    private static func isRecordingStorageError(_ error: Error) -> Bool {
+        if let captureError = error as? AudioCaptureError, case .recordingStorageUnavailable = captureError { return true }
+        let fileError = error as NSError
+        return fileError.domain == NSCocoaErrorDomain
+            && (CocoaError.fileWriteUnknown.rawValue...CocoaError.fileWriteVolumeReadOnly.rawValue).contains(fileError.code)
     }
 
     private func recordingHint(holding: Bool) -> String {
@@ -441,7 +476,7 @@ public final class DictationController {
             HUD.shared.update(L("Loading local speech model…"))
         }
         do {
-            let text = try await Transcriber.shared.streamLocalDictation(buffer, language: language) { [weak self] partial in
+            let onPartial: @Sendable (String) async -> Void = { [weak self] partial in
                 await MainActor.run { [weak self] in
                     guard let self, self.startupGeneration == owner, self.state == .recording,
                           self.liveAudioBuffer === buffer else { return }
@@ -451,6 +486,9 @@ public final class DictationController {
                     self.publishCaption(partial, source: "Nemotron streaming")
                 }
             }
+            let text: String?
+            if let localStream { text = try await localStream(buffer, language, onPartial) }
+            else { text = try await Transcriber.shared.streamLocalDictation(buffer, language: language, partial: onPartial) }
             if let text {
                 return LiveTranscript(text: text, language: language == .auto ? nil : language.rawValue)
             }

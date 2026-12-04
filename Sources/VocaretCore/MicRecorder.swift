@@ -3,6 +3,7 @@ import AVFoundation
 public enum AudioCaptureError: Error, LocalizedError {
     case microphoneUnavailable
     case formatUnsupported
+    case recordingStorageUnavailable(Error)
     case tapCreationFailed(OSStatus)
     case aggregateCreationFailed(OSStatus)
     case ioProcFailed(OSStatus)
@@ -13,6 +14,8 @@ public enum AudioCaptureError: Error, LocalizedError {
             return "No usable microphone input (is microphone permission granted?)"
         case .formatUnsupported:
             return "Unsupported audio format"
+        case .recordingStorageUnavailable(let error):
+            return error.localizedDescription
         case .tapCreationFailed(let status):
             return "Could not create system audio tap (OSStatus \(status))"
         case .aggregateCreationFailed(let status):
@@ -121,31 +124,22 @@ public final class MicRecorder: DictationMicrophone {
             throw AudioCaptureError.microphoneUnavailable
         }
 
-        let target: AVAudioFormat
+        guard let target = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: Self.transcriptionSampleRate,
+            channels: 1,
+            interleaved: false
+        ) else { throw AudioCaptureError.formatUnsupported }
+        file = nil
         if let fileURL {
             // Store the recognition format once: smaller WAV files and no
             // second resampling pass for live meeting transcription.
-            guard let mono = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: Self.transcriptionSampleRate,
-                channels: 1,
-                interleaved: false
-            ) else { throw AudioCaptureError.formatUnsupported }
-            file = try AVAudioFile(
-                forWriting: fileURL,
-                settings: mono.settings,
-                commonFormat: .pcmFormatFloat32,
-                interleaved: false
-            )
-            target = mono
-        } else {
-            guard let transcription = AVAudioFormat(
-                commonFormat: .pcmFormatFloat32,
-                sampleRate: Self.transcriptionSampleRate,
-                channels: 1,
-                interleaved: false
-            ) else { throw AudioCaptureError.formatUnsupported }
-            target = transcription
+            do {
+                file = try AVAudioFile(forWriting: fileURL, settings: target.settings,
+                    commonFormat: .pcmFormatFloat32, interleaved: false)
+            } catch {
+                throw AudioCaptureError.recordingStorageUnavailable(error)
+            }
         }
         targetFormat = target
         guard let converter = AVAudioConverter(from: inputFormat, to: target) else {

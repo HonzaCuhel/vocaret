@@ -6,6 +6,7 @@ final class DictationCloudStartupTests: XCTestCase {
     func testWarmNemotronShowsSpeechDuringCaptureAndCoversSlowCloud() async throws {
         let environment = ProcessInfo.processInfo.environment
         let longFixture = environment["VOCARET_REALTIME_LONG_LOCAL_FIXTURE"]
+        let unavailableStorage = environment["VOCARET_REALTIME_UNAVAILABLE_STORAGE"] == "1"
         guard let fixturePath = longFixture ?? environment["VOCARET_REALTIME_FIXTURE"] else {
             throw XCTSkip("Opt-in synthetic audio replay with the cached Nemotron model")
         }
@@ -50,7 +51,7 @@ final class DictationCloudStartupTests: XCTestCase {
             let bilingual = environment["VOCARET_REALTIME_BILINGUAL_FIXTURE"].map {
                 [("nemotron", false, false, $0, true)]
             } ?? []
-            cases = [("nemotron", false, false, fixturePath, false)] + bilingual
+            cases = [(unavailableStorage ? "soniox" : "nemotron", false, false, fixturePath, false)] + bilingual
         }
         for (mode, resumesCloud, finishesCloud, path, english) in cases {
             let fixture = URL(fileURLWithPath: path)
@@ -60,13 +61,14 @@ final class DictationCloudStartupTests: XCTestCase {
 
             settings.asrEngine = mode
             let selecting = ContinuousClock.now
-            await Transcriber.shared.selectEngine(mode)
+            if !unavailableStorage { await Transcriber.shared.selectEngine(mode) }
             let selectionDuration = selecting.duration(to: .now)
             XCTAssertLessThan(selectionDuration, .milliseconds(300), "Switching should reuse the prepared model")
             let cloudFinal = finishesCloud ? "Complete Soniox result." : nil
             let session = SilentCloudSession(finalText: cloudFinal)
             let microphone = StartupMicrophone()
             microphone.syntheticFile = fixture
+            if unavailableStorage { microphone.fileStartError = CocoaError(.fileWriteOutOfSpace) }
             let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
                 makeLiveSession: { _ in session }, loadSonioxKey: { "synthetic" })
             CaptureState.isActive = false
@@ -79,6 +81,7 @@ final class DictationCloudStartupTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(5))
             }
             XCTAssertEqual(controller.state, .recording)
+            if unavailableStorage { XCTAssertNil(microphone.url) }
 
             let began = ContinuousClock.now
             var firstCaption: Duration?
@@ -133,7 +136,7 @@ final class DictationCloudStartupTests: XCTestCase {
                 XCTAssertTrue(text.localizedCaseInsensitiveContains(word), "Missing expected word: \(word)")
             }
             XCTAssertLessThan(delivery, resumesCloud ? .seconds(2) : .seconds(1))
-            if mode == "soniox", !finishesCloud {
+            if mode == "soniox", !finishesCloud, !unavailableStorage {
                 let closed = await session.closed
                 XCTAssertTrue(closed, "The cloud stream must be canceled on the stop deadline")
             }
@@ -394,6 +397,70 @@ final class DictationCloudStartupTests: XCTestCase {
         XCTAssertFalse(microphone.running)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
+
+    func testRecoveryStorageFailureStartsInMemoryWithoutConnectingToSoniox() async throws {
+        let settings = SettingsStore.shared
+        let oldEngine = settings.asrEngine
+        let oldPause = settings.pauseMediaWhileRecording
+        let oldLanguage = settings.language
+        let oldLanguages = settings.autoLanguages
+        let oldOffline = settings.offlineDictation
+        settings.asrEngine = "soniox"
+        settings.pauseMediaWhileRecording = false
+        settings.language = "auto"
+        settings.autoLanguages = []
+        settings.offlineDictation = false
+        CaptureState.isActive = false
+        let microphone = StartupMicrophone()
+        microphone.fileStartError = CocoaError(.fileWriteOutOfSpace)
+        var cloudKeyRequested = false
+        let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
+            makeLiveSession: { _ in RejectedStartupSession() }, loadSonioxKey: {
+                cloudKeyRequested = true
+                return "synthetic"
+            }, localStream: { buffer, _, publish in
+                for await _ in buffer.stream {
+                    await publish("Local live caption")
+                    return "Local live caption"
+                }
+                return nil
+            })
+        defer {
+            controller.cancel()
+            settings.asrEngine = oldEngine
+            settings.pauseMediaWhileRecording = oldPause
+            settings.language = oldLanguage
+            settings.autoLanguages = oldLanguages
+            settings.offlineDictation = oldOffline
+            HUD.shared.hide()
+        }
+        controller.toggle()
+        let started = ContinuousClock.now
+        while controller.state != .recording, started.duration(to: .now) < .seconds(1) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(controller.state, .recording)
+        XCTAssertTrue(microphone.running)
+        XCTAssertNil(microphone.url)
+        microphone.feed([Float](repeating: 0.1, count: LiveAudioChunkBuffer.packetSamples))
+        while HUD.shared.model.partialText.isEmpty, started.duration(to: .now) < .seconds(2) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(HUD.shared.model.partialText, "Local live caption")
+        XCTAssertFalse(cloudKeyRequested)
+        XCTAssertEqual(settings.asrEngine, "soniox")
+    }
+
+    func testOfflineDictationKeepsTheMeetingEngine() {
+        let settings = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        settings.asrEngine = "soniox"
+        XCTAssertEqual(settings.dictationEngine, "soniox")
+        settings.offlineDictation = true
+        XCTAssertEqual(settings.dictationEngine, "nemotron")
+        XCTAssertEqual(MeetingProcessingOptions(settings: settings).speechEngine, "soniox")
+        settings.asrEngine = "parakeet"
+        XCTAssertEqual(settings.dictationEngine, "parakeet")
+    }
 }
 
 private final class StartupMicrophone: DictationMicrophone {
@@ -401,6 +468,7 @@ private final class StartupMicrophone: DictationMicrophone {
     var running = false
     var url: URL?
     var syntheticFile: URL?
+    var fileStartError: Error?
     private var captured: [Float] = []
     private var activity = RecordingActivity(sampleRate: 16_000, maximumTailSeconds: 6)
     var level: Float { 0.1 }
@@ -408,6 +476,7 @@ private final class StartupMicrophone: DictationMicrophone {
     var onInterrupted: ((Error?) -> Void)?
     func startInMemory() throws { running = true }
     func startToFile(url: URL) throws {
+        if let fileStartError { throw fileStartError }
         self.url = url
         if let syntheticFile {
             try FileManager.default.copyItem(at: syntheticFile, to: url)
