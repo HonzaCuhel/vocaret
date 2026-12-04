@@ -70,7 +70,7 @@ public final class TranscriptHistory: @unchecked Sendable {
     private var configuredModelLabel: String {
         let engine = SettingsStore.shared.asrEngine
         if engine == "soniox" { return "Soniox \(SonioxConfiguration.model)" }
-        return Transcriber.configuredDecoder(for: engine)?.modelLabel ?? engine
+        return Transcriber.configuredDecoder(for: engine, dictation: true)?.modelLabel ?? engine
     }
 
     public func record(_ record: DictationRecord) {

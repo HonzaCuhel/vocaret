@@ -41,6 +41,7 @@ Change the shortcuts in **Settings → Dictation** or **Meetings**. Changes appl
 - **Dictation.** The floating bar shows live words and microphone activity. Allow **Microphone** to record and **Accessibility** to insert text. Without Accessibility, copy the result from the clipboard.
 - **Meetings.** Allow **System Audio Recording** to capture the call alongside your microphone. Local transcripts distinguish **Me** and **Them**. Soniox can label individual speakers within a track. Tell everyone before recording and use headphones to reduce echo.
 - **Notes and playback.** Choose local Qwen or GPT-5 nano for optional meeting notes. Vocaret can pause Spotify, Music, or supported browser playback while you record. Browser automation permissions are only needed for that option.
+- **Meetings in Codex.** The optional [read-only MCP server](docs/meetings-mcp.md) can list, search, and read saved meeting notes and transcripts.
 
 ## Speech engines and performance
 
@@ -49,6 +50,8 @@ Change the shortcuts in **Settings → Dictation** or **Meetings**. Changes appl
 | **Nemotron Unified** | Local Core ML | Live dictation. Supports **25 European languages**, including Czech, English, and German. The streaming model uses about **621 MB on disk**. Batch transcription can download a separate encoder. |
 | **Parakeet** | Local Core ML | An alternative local engine. Downloads its model on first use. |
 | **Soniox Live** | Optional paid cloud service | Live dictation and meetings with a user-supplied API key. Choose Soniox in Settings and select a processing region. A failed stream can use the retained audio for local recovery. |
+
+Choose a fixed spoken language in **Settings → Dictation** for single-language dictation. Auto-detect supports switching languages as you speak. Meetings have their own language setting.
 
 The first local use downloads and prepares a model. Keeping Nemotron ready leaves it loaded for **up to 60 seconds idle** when enabled. This is a setting. The disk figure above is the sum of model file sizes in the streaming cache on one Apple Silicon Mac.
 

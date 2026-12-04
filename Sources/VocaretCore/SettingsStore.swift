@@ -13,7 +13,9 @@ public final class SettingsStore: @unchecked Sendable {
 
     private enum Key {
         static let language = "language"
+        static let dictationLanguage = "dictationLanguage"
         static let autoLanguages = "autoLanguages"
+        static let dictationAutoLanguages = "dictationAutoLanguages"
         static let cleanDictation = "cleanDictation"
         static let dictationCleanupModel = "dictationCleanupModel"
         static let cleanMeetings = "cleanMeetings"
@@ -47,12 +49,62 @@ public final class SettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.language) }
     }
 
-    /// Soniox uses this list as language hints. Nemotron treats a single
-    /// entry as a fixed language and detects automatically for multiple entries.
-    /// An empty list permits every language supported by the selected engine.
+    /// Dictation follows the saved speech preference until the user chooses a
+    /// dictation language. Editing it does not change meeting transcription.
+    var dictationLanguage: String {
+        get { defaults.string(forKey: Key.dictationLanguage) ?? language }
+        set { defaults.set(newValue, forKey: Key.dictationLanguage) }
+    }
+
+    func setMeetingLanguage(_ newLanguage: String) {
+        let currentDictationLanguage = dictationLanguage
+        if currentDictationLanguage != newLanguage { dictationLanguage = currentDictationLanguage }
+        language = newLanguage
+    }
+
+    /// Explicit detection languages. Nemotron treats a single entry as a
+    /// fixed language and detects automatically for multiple entries.
     public var autoLanguages: [String] {
-        get { defaults.stringArray(forKey: Key.autoLanguages) ?? [] }
-        set { defaults.set(newValue, forKey: Key.autoLanguages) }
+        get { savedAutoLanguages ?? [] }
+        set { savedAutoLanguages = newValue }
+    }
+
+    /// Soniox dictation distinguishes its inferred default from an explicit
+    /// choice to detect all languages.
+    var savedAutoLanguages: [String]? {
+        get { defaults.stringArray(forKey: Key.autoLanguages) }
+        set {
+            if let newValue {
+                defaults.set(newValue, forKey: Key.autoLanguages)
+            } else {
+                defaults.removeObject(forKey: Key.autoLanguages)
+            }
+        }
+    }
+
+    var dictationAutoLanguages: [String] {
+        savedDictationAutoLanguages ?? []
+    }
+
+    var savedDictationAutoLanguages: [String]? {
+        get {
+            if defaults.string(forKey: Key.dictationAutoLanguages) == "system" { return nil }
+            return defaults.stringArray(forKey: Key.dictationAutoLanguages) ?? savedAutoLanguages
+        }
+        set {
+            if let newValue {
+                defaults.set(newValue, forKey: Key.dictationAutoLanguages)
+            } else {
+                defaults.set("system", forKey: Key.dictationAutoLanguages)
+            }
+        }
+    }
+
+    func setMeetingAutoLanguages(_ languages: [String]) {
+        if defaults.object(forKey: Key.dictationAutoLanguages) == nil {
+            savedDictationAutoLanguages = savedAutoLanguages
+        }
+        autoLanguages = languages
     }
 
     public var keepModelLoaded: Bool {

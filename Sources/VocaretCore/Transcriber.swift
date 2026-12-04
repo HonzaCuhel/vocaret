@@ -58,7 +58,7 @@ public actor Transcriber {
             case .none:
                 return (try? await AsyncAPIKeyAccess.shared.load(.soniox)) != nil
             case .parakeet, .nemotron:
-                switch Self.decoder(for: engine, selected: settings.language, allowed: settings.autoLanguages) {
+                switch Self.configuredDecoder(for: engine, dictation: true) {
                 case .parakeet:
                     return await ParakeetEngine.shared.isReady
                 case .nemotron(let language):
@@ -86,7 +86,7 @@ public actor Transcriber {
             guard language == nemotronLanguage else { return }
         }
         guard engine == settings.dictationEngine, settings.keepModelLoaded, !Task.isCancelled else { return }
-        await prepare(engine: engine)
+        await prepare(engine: engine, dictation: true)
     }
 
     func streamLocalDictation(
@@ -120,7 +120,7 @@ public actor Transcriber {
 
     private var nemotronLanguage: NemotronUnifiedLanguage? {
         let settings = SettingsStore.shared
-        return NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages)
+        return NemotronEngine.language(selected: settings.dictationLanguage, allowed: settings.dictationAutoLanguages)
     }
 
     func cloudFallbackIsReady() async -> Bool {
@@ -128,11 +128,11 @@ public actor Transcriber {
         return await NemotronEngine.shared.isReady(language: language)
     }
 
-    private func prepare(engine: String) async {
+    private func prepare(engine: String, dictation: Bool = false) async {
         beginPreparation()
         defer { endPreparation() }
         guard engine != "soniox" else { return }
-        switch try? decoder(for: engine) {
+        switch try? decoder(for: engine, dictation: dictation) {
         case .parakeet: await ParakeetEngine.shared.preload()
         case .nemotron(let language): await NemotronEngine.shared.prepare(language: language)
         case nil: break
@@ -223,17 +223,19 @@ public actor Transcriber {
         return .parakeet(requested.count == 1 ? requested[0] : nil)
     }
 
-    static func configuredDecoder(for engine: String) -> Decoder? {
+    static func configuredDecoder(for engine: String, dictation: Bool = false) -> Decoder? {
         let settings = SettingsStore.shared
-        return decoder(for: engine, selected: settings.language, allowed: settings.autoLanguages)
+        let language = dictation ? settings.dictationLanguage : settings.language
+        let allowed = dictation ? settings.dictationAutoLanguages : settings.autoLanguages
+        return decoder(for: engine, selected: language, allowed: allowed)
     }
 
     /// Recovery uses the default local model for supported languages. This
     /// configuration never initiates another cloud request.
     static let localRecoveryEngine = "nemotron"
 
-    private func decoder(for engine: String) throws -> Decoder {
-        guard let decoder = Self.configuredDecoder(for: engine) else {
+    private func decoder(for engine: String, dictation: Bool = false) throws -> Decoder {
+        guard let decoder = Self.configuredDecoder(for: engine, dictation: dictation) else {
             throw TranscriberError.unsupportedLanguage
         }
         return decoder
@@ -242,16 +244,16 @@ public actor Transcriber {
     /// Split automatic Nemotron dictation at natural pauses so changing
     /// languages starts a fresh recognition context.
     public func transcribe(samples: [Float]) async throws -> String {
-        try await transcribe(samples: samples, engine: SettingsStore.shared.asrEngine)
+        try await transcribe(samples: samples, engine: SettingsStore.shared.asrEngine, dictation: false)
     }
 
-    func transcribe(samples: [Float], engine: String) async throws -> String {
+    func transcribe(samples: [Float], engine: String, dictation: Bool = true) async throws -> String {
         // Skip clips under 0.3 s.
         guard samples.count > Int(MicRecorder.transcriptionSampleRate * 0.3) else { return "" }
         await acquireDecode()
         defer { releaseDecode() }
         try Task.checkCancellation()
-        let decoder = try decoder(for: engine)
+        let decoder = try decoder(for: engine, dictation: dictation)
         defer { scheduleUnloadIfConfigured() }
 
         let ranges = UtteranceChunker().chunks(in: samples)
@@ -278,7 +280,7 @@ public actor Transcriber {
         let fallbackGeneration = modelGeneration
         do {
             let engine = Self.localRecoveryEngine
-            let model = try decoder(for: engine).modelLabel
+            let model = try decoder(for: engine, dictation: true).modelLabel
             let text = try await transcribe(samples: samples, engine: engine)
             let output = (text: text, language: _lastLanguage, model: model)
             await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
@@ -293,9 +295,16 @@ public actor Transcriber {
         let fallbackGeneration = modelGeneration
         do {
             let engine = Self.localRecoveryEngine
-            let model = try decoder(for: engine).modelLabel
-            let segments = try await transcribeMeetingFile(fileURL: fileURL, engine: engine)
-            let output = (text: segments.map(\.text).joined(separator: " "), language: _lastLanguage, model: model)
+            let decoder = try decoder(for: engine, dictation: true)
+            await acquireDecode()
+            let segments: [SpokenSegment]
+            do {
+                defer { releaseDecode() }
+                try Task.checkCancellation()
+                segments = try await transcribeFile(decoder, fileURL: fileURL)
+            }
+            let output = (text: segments.map(\.text).joined(separator: " "), language: _lastLanguage,
+                model: decoder.modelLabel)
             await unloadCloudFallbackIfStillOwned(generation: fallbackGeneration)
             return output
         } catch {
