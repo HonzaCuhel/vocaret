@@ -257,29 +257,25 @@ struct SettingsView: View {
                 .help(L("Hold to talk (release inserts); a quick tap toggles"))
         }
         Section(L("Transcription")) {
-            Picker(L("Speech engine"), selection: $settings.asrEngine) {
-                Text("Nemotron Unified").tag("nemotron")
-                Text("Parakeet").tag("parakeet")
-                Text(L("Soniox Live")).tag("soniox")
+            Picker(L("Speech engine"), selection: $settings.speechSelection) {
+                Text("Nemotron Unified").tag(SpeechSelection.nemotron)
+                Text("Parakeet").tag(SpeechSelection.parakeet)
+                Text(L("Soniox Live")).tag(SpeechSelection.soniox)
+                Text(L("Nemotron · Soniox for meetings")).tag(SpeechSelection.localWithSonioxMeetings)
             }
             Text(speechEngineDescription)
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            if settings.asrEngine == "soniox" {
-                Toggle(L("Use local Nemotron for live dictation"), isOn: $settings.offlineDictation)
-                    .help(L("Dictation stays on your Mac. Meetings still use Soniox."))
-            }
-
             languagePicker("Spoken language", selection: $settings.dictationLanguage)
             if settings.dictationLanguage == "auto" {
-                if settings.asrEngine == "nemotron" || settings.offlineDictation {
+                if settings.dictationEngine == "nemotron" {
                     Text(L("For Czech dictation, choose Czech for better accuracy. Use Auto-detect to switch languages while speaking."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 detectionLanguagePicker(selection: $settings.savedDictationAutoLanguages,
-                    suggested: sonioxSystemLanguages, engine: settings.offlineDictation ? "nemotron" : settings.asrEngine)
+                    suggested: sonioxSystemLanguages, engine: settings.dictationEngine)
             }
 
             if settings.asrEngine == "soniox" {
@@ -315,14 +311,16 @@ struct SettingsView: View {
                     }
                 }
                 DisclosureGroup(L("Soniox privacy")) {
-                    Text(L("Soniox streams dictation and meeting audio to the selected region. Meetings recognize individual speakers; microphone and call audio use separate streams. The key stays in protected storage on this Mac."))
+                    Text(settings.speechSelection == .localWithSonioxMeetings
+                         ? L("Dictation stays on your Mac. Meetings still use Soniox.")
+                         : L("Soniox streams dictation and meeting audio to the selected region. Meetings recognize individual speakers; microphone and call audio use separate streams. The key stays in protected storage on this Mac."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if settings.asrEngine != "soniox" {
+            if settings.dictationEngine != "soniox" {
                 DisclosureGroup(L("Model options")) {
-                    Toggle(L(settings.asrEngine == "nemotron"
-                        ? "Keep Nemotron ready for one minute between uses"
+                    Toggle(L(settings.dictationEngine == "nemotron"
+                        ? "Keep Nemotron ready for live dictation (uses more memory)"
                         : "Keep the speech model loaded (faster, uses more memory)"), isOn: $settings.keepModelLoaded)
                 }
             }
@@ -533,7 +531,7 @@ struct SettingsView: View {
     }
 
     private var sonioxSystemLanguages: [String] {
-        guard settings.asrEngine == "soniox", !settings.offlineDictation else { return [] }
+        guard settings.dictationEngine == "soniox" else { return [] }
         let hints = SonioxConfiguration.dictationLanguageHints(selected: "auto", savedAutomatic: nil)
         return hints.strict ? hints.codes : []
     }
@@ -586,7 +584,10 @@ struct SettingsView: View {
     }
 
     private var speechEngineDescription: String {
-        switch settings.asrEngine {
+        if settings.speechSelection == .localWithSonioxMeetings {
+            return L("Dictation stays on your Mac. Meetings still use Soniox.")
+        }
+        switch settings.dictationEngine {
         case "soniox":
             return L("Live words appear while you speak. Audio is processed in your selected Soniox region.")
         case "nemotron":
@@ -599,6 +600,11 @@ struct SettingsView: View {
     }
 
     private var dataFlowDescription: String {
+        if settings.speechSelection == .localWithSonioxMeetings {
+            return settings.cleanMeetings && settings.dictationCleanupModel == "gpt-5-nano"
+                ? L("Dictation stays on your Mac. Meeting audio goes to Soniox and meeting notes send transcript text to OpenAI.")
+                : L("Dictation stays on your Mac. Meetings still use Soniox.")
+        }
         if settings.asrEngine == "soniox", settings.cleanMeetings,
            settings.dictationCleanupModel == "gpt-5-nano" {
             return L("Dictation and meeting audio go to Soniox. Enabled meeting notes send transcript text to OpenAI; dictation has no extra AI request. Saved history remains on this Mac.")
@@ -746,8 +752,9 @@ struct SettingsSnapshot: Equatable {
     var showHUD = SettingsStore.shared.showHUD
     var pauseMedia = SettingsStore.shared.pauseMediaWhileRecording
     var appearance = SettingsStore.shared.appearance
-    var asrEngine = SettingsStore.shared.asrEngine
-    var offlineDictation = SettingsStore.shared.offlineDictation
+    var speechSelection = SettingsStore.shared.speechSelection
+    var asrEngine: String { speechSelection.meetingEngine }
+    var dictationEngine: String { speechSelection.dictationEngine }
     var sonioxRegion = SettingsStore.shared.sonioxRegion
     var uiLanguage = SettingsStore.shared.uiLanguage
     var cleanDictation = SettingsStore.shared.cleanDictation
@@ -772,16 +779,10 @@ struct SettingsSnapshot: Equatable {
         if savedMeetingAutoLanguages != old.savedMeetingAutoLanguages {
             s.setMeetingAutoLanguages(savedMeetingAutoLanguages ?? [])
         }
-        if asrEngine != old.asrEngine { s.asrEngine = asrEngine }
-        if offlineDictation != old.offlineDictation {
-            s.offlineDictation = offlineDictation
-            if offlineDictation && !CaptureState.isActive {
-                Task { await Transcriber.shared.preloadForDictation() }
-            }
-        }
-        if asrEngine != old.asrEngine {
+        if speechSelection != old.speechSelection {
+            s.speechSelection = speechSelection
             Task { await Transcriber.shared.selectEngine(asrEngine) }
-        } else if (asrEngine == "nemotron" || offlineDictation), !CaptureState.isActive,
+        } else if dictationEngine == "nemotron", !CaptureState.isActive,
                   dictationLanguage != old.dictationLanguage || savedDictationAutoLanguages != old.savedDictationAutoLanguages {
             Task { await Transcriber.shared.preloadForDictation() }
         }

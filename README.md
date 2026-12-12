@@ -53,7 +53,9 @@ Change the shortcuts in **Settings → Dictation** or **Meetings**. Changes appl
 
 Choose a fixed spoken language in **Settings → Dictation** for single-language dictation. Auto-detect supports switching languages as you speak. Meetings have their own language setting.
 
-The first local use downloads and prepares a model. Keeping Nemotron ready leaves it loaded for **up to 60 seconds idle** when enabled. This is a setting. The disk figure above is the sum of model file sizes in the streaming cache on one Apple Silicon Mac.
+Choose **Soniox Live** to stream dictation and meetings to Soniox. Choose **Nemotron · Soniox for meetings** for local dictation and cloud meetings. Existing offline dictation settings keep that split on upgrade.
+
+The first local use downloads and prepares a model. With **Keep Nemotron ready for live dictation** enabled, Vocaret loads the cached streaming model in the background and keeps it ready between dictations. Cold preparation can still take time after launch. Turn this off to release it after dictation. The disk figure above is the sum of model file sizes in the streaming cache on one Apple Silicon Mac.
 
 Local meetings decode passages as they become available and keep recovery audio on disk. The final wait includes any outstanding speech processing and optional AI notes. Turning meeting notes off avoids loading a separate local notes model. More detail on data flow and how to keep or delete audio is in [Privacy](PRIVACY.md).
 

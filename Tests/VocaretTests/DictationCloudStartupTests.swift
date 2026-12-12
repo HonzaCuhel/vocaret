@@ -38,7 +38,13 @@ final class DictationCloudStartupTests: XCTestCase {
         if longFixture == nil {
             await Transcriber.shared.preload()
         } else {
+            let startup = ContinuousClock.now
             await Transcriber.shared.preloadForDictation()
+            print("[realtime-replay] cached_startup=\(startup.duration(to: .now))")
+            // Exercise a real interval longer than the batch model's idle timer.
+            try await Task.sleep(for: .seconds(62))
+            let ready = await NemotronEngine.shared.streamingIsReady(language: .auto)
+            XCTAssertTrue(ready, "The local stream must be ready before the microphone starts")
         }
 
         let cases: [(engine: String, resumesCloud: Bool, finishesCloud: Bool, path: String, english: Bool)]
@@ -302,11 +308,12 @@ final class DictationCloudStartupTests: XCTestCase {
 
     func testCanStopRecordingBeforeCloudConnectsAndStillDeliverAllAudio() async throws {
         let settings = SettingsStore.shared
-        let engine = settings.asrEngine
+        let selection = settings.speechSelection
         let pauseMedia = settings.pauseMediaWhileRecording
         let keepHistory = settings.keepDictationHistory
         settings.keepDictationHistory = false
-        settings.asrEngine = "soniox"
+        settings.speechSelection = .localWithSonioxMeetings
+        settings.speechSelection = .soniox
         settings.pauseMediaWhileRecording = false
         CaptureState.isActive = false
         let microphone = StartupMicrophone()
@@ -321,11 +328,14 @@ final class DictationCloudStartupTests: XCTestCase {
                     audioFormat = fields["audio_format"] as? String
                 }
                 return session
-            }, loadSonioxKey: { "synthetic" })
+            }, loadSonioxKey: { "synthetic" }, localStream: { _, _, _ in
+                XCTFail("Explicit Soniox selection must supersede the old offline override")
+                return nil
+            })
         controller.transcriptDestination = { { text in transcript = text; delivered.fulfill() } }
         defer {
             controller.cancel()
-            settings.asrEngine = engine
+            settings.speechSelection = selection
             settings.pauseMediaWhileRecording = pauseMedia
             settings.keepDictationHistory = keepHistory
             HUD.shared.hide()

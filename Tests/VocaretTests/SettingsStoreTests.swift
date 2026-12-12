@@ -148,6 +148,34 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reread.llmPort, 9999)
     }
 
+    func testLegacyOfflineSelectionRemainsLocalUntilSonioxIsExplicitlyChosen() {
+        store.asrEngine = "soniox"
+        store.offlineDictation = true
+        XCTAssertEqual(store.speechSelection, .localWithSonioxMeetings)
+        XCTAssertEqual(store.dictationEngine, "nemotron")
+        XCTAssertEqual(store.asrEngine, "soniox")
+
+        store.speechSelection = .soniox
+        let reread = SettingsStore(defaults: suiteDefaults)
+        XCTAssertFalse(reread.offlineDictation)
+        XCTAssertEqual(reread.dictationEngine, "soniox")
+        XCTAssertEqual(reread.asrEngine, "soniox")
+    }
+
+    func testSelectingSpeechModeSetsBothRoutesAndClearsStaleOverrides() {
+        store.speechSelection = .localWithSonioxMeetings
+        XCTAssertTrue(store.offlineDictation)
+        XCTAssertEqual(store.dictationEngine, "nemotron")
+        XCTAssertEqual(store.asrEngine, "soniox")
+        store.speechSelection = .parakeet
+        XCTAssertFalse(store.offlineDictation)
+        XCTAssertEqual(store.dictationEngine, "parakeet")
+        XCTAssertEqual(store.asrEngine, "parakeet")
+        store.speechSelection = .nemotron
+        XCTAssertEqual(store.dictationEngine, "nemotron")
+        XCTAssertEqual(store.asrEngine, "nemotron")
+    }
+
     func testSonioxEngineAndRegionRoundTrip() {
         store.asrEngine = "SONIOX"
         store.sonioxRegion = "us"
@@ -188,11 +216,13 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(ModelLifecyclePolicy.preloadTarget(engine: "soniox"), .none)
     }
 
-    func testNemotronAndTheSonioxFallbackDoNotLoadAtIdleStartup() {
-        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true))
-        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "soniox", keepLoaded: true))
-        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: true))
-        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: false))
+    func testOnlyWarmSelectedLocalModelsAndNeverDownloadNemotronAtLaunch() {
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true, cachedStream: false))
+        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true, cachedStream: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: false, cachedStream: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "soniox", keepLoaded: true, cachedStream: true))
+        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: true, cachedStream: false))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: false, cachedStream: false))
     }
 
     func testSwitchingBetweenSonioxAndNemotronKeepsCachedCompatibleModelWarm() {

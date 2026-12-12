@@ -61,8 +61,7 @@ public final class AppModel: ObservableObject {
         Task {
             let settings = SettingsStore.shared
             let target = ModelLifecyclePolicy.preloadTarget(engine: settings.dictationEngine)
-            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.dictationEngine,
-                keepLoaded: settings.keepModelLoaded)
+            let preloads = Transcriber.shouldPreloadForDictation
             speechEngineReady = target != .none && !preloads
                 ? true
                 : await Transcriber.shared.isReady

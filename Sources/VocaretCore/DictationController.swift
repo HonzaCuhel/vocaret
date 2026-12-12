@@ -337,7 +337,9 @@ public final class DictationController {
         let settings = SettingsStore.shared
         let language = recordingEngine == "nemotron"
             ? NemotronEngine.language(selected: settings.dictationLanguage, allowed: settings.dictationAutoLanguages) : nil
-        let buffer = language.map { _ in LiveAudioChunkBuffer(capacity: 600) }
+        // A cold Core ML compilation can exceed a minute. Allow up to two
+        // minutes of pending packets without falling back to another model.
+        let buffer = language.map { _ in LiveAudioChunkBuffer(capacity: 1_200) }
         liveAudioBuffer = buffer
         if let buffer { recorder.onSamples = { buffer.yield($0) } }
         try recorder.startInMemory()
@@ -561,6 +563,8 @@ public final class DictationController {
             && NemotronEngine.language(selected: settings.dictationLanguage, allowed: settings.dictationAutoLanguages) != nil)
         speechWatcher?.cancel()
         speechWatcher = Task { [weak self] in
+            // No need to poll microphone activity for a cold cloud backup.
+            if engine == "soniox", await !Transcriber.shared.cloudFallbackIsReady() { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard let self, !Task.isCancelled else { return }

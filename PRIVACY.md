@@ -10,7 +10,7 @@ the Mac. Speech recognition uses Core ML. Normal dictation makes no additional A
 formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
 With **Soniox selected**, Vocaret opens an authenticated WebSocket to the chosen Soniox EU or
-US endpoint while cloud dictation is active. **Use local Nemotron for live dictation**
+US endpoint while cloud dictation is active. **Nemotron · Soniox for meetings**
 keeps dictation audio on the Mac while Soniox remains selected for meetings. The API key must belong to a project in
 that same region; Soniox notes that regional access may require contacting its
 support. Vocaret sends 16 kHz microphone audio plus
@@ -71,6 +71,10 @@ server.
    (~2.4 GB) from Hugging Face and installs `llama.cpp` via Homebrew.
 
 Models are cached in `~/Library/Application Support/Vocaret/Models/`.
+With local Nemotron dictation and model retention enabled, Vocaret prepares the
+cached streaming model at launch and keeps it ready between uses. The background
+load reads local files only. The stream resets after dictation to clear its audio
+and transcript buffers. Switching to Soniox Live releases the idle stream.
 Local dictation and meeting notes work offline after the applicable downloads.
 Soniox and GPT-5 nano require networking and their own paid API access.
 
