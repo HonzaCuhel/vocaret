@@ -255,55 +255,31 @@ struct SettingsView: View {
             ShortcutSettingsRow(target: .dictation)
             Toggle(L("Hold to talk"), isOn: $settings.pushToTalk)
                 .help(L("Hold to talk (release inserts); a quick tap toggles"))
+            Toggle(L("Type while speaking"), isOn: $settings.liveInsertion)
+            Text(L("Supported editors see draft words as you speak. Moving the cursor stops live typing. Other editors receive the finished text."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         Section(L("Transcription")) {
-            Picker(L("Speech engine"), selection: $settings.asrEngine) {
-                Text("Nemotron Unified").tag("nemotron")
-                Text("Parakeet").tag("parakeet")
-                Text(L("Soniox Live")).tag("soniox")
+            Picker(L("Speech engine"), selection: $settings.speechSelection) {
+                Text("Nemotron Unified").tag(SpeechSelection.nemotron)
+                Text("Parakeet").tag(SpeechSelection.parakeet)
+                Text(L("Soniox Live")).tag(SpeechSelection.soniox)
+                Text(L("Nemotron · Soniox for meetings")).tag(SpeechSelection.localWithSonioxMeetings)
             }
             Text(speechEngineDescription)
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            if settings.asrEngine == "soniox" {
-                Toggle(L("Use local Nemotron for live dictation"), isOn: $settings.offlineDictation)
-                    .help(L("Dictation stays on your Mac. Meetings still use Soniox."))
-            }
-
-            Picker(L("Spoken language"), selection: $settings.language) {
-                Text(L("Auto-detect")).tag("auto")
-                ForEach(L10n.detectableLanguages, id: \.code) { language in
-                    Text(language.name).tag(language.code)
-                }
-                // A value set via `defaults write` that is not in the list
-                // would otherwise render as an empty pop-up.
-                if settings.language != "auto", !L10n.detectableLanguages.contains(where: { $0.code == settings.language }) {
-                    Text(L("Custom: ") + settings.language).tag(settings.language)
-                }
-            }
-            if settings.language == "auto" {
-                DisclosureGroup(L("Detection languages")) {
-                    Text(detectionLanguageDescription)
+            languagePicker("Spoken language", selection: $settings.dictationLanguage)
+            if settings.dictationLanguage == "auto" {
+                if settings.dictationEngine == "nemotron" {
+                    Text(L("For Czech dictation, choose Czech for better accuracy. Use Auto-detect to switch languages while speaking."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if !settings.autoLanguages.isEmpty {
-                        Button(L("All supported languages")) { settings.autoLanguages = [] }
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading, spacing: 4) {
-                        ForEach(L10n.detectableLanguages, id: \.code) { lang in
-                            Toggle(lang.name, isOn: Binding(
-                                get: { settings.autoLanguages.contains(lang.code) },
-                                set: { on in
-                                    var set = settings.autoLanguages
-                                    if on { if !set.contains(lang.code) { set.append(lang.code) } } else { set.removeAll { $0 == lang.code } }
-                                    settings.autoLanguages = set
-                                }
-                            )).toggleStyle(.checkbox)
-                        }
-                    }
-                    .padding(.top, 4)
                 }
+                detectionLanguagePicker(selection: $settings.savedDictationAutoLanguages,
+                    suggested: sonioxSystemLanguages, engine: settings.dictationEngine)
             }
 
             if settings.asrEngine == "soniox" {
@@ -339,14 +315,16 @@ struct SettingsView: View {
                     }
                 }
                 DisclosureGroup(L("Soniox privacy")) {
-                    Text(L("Soniox streams dictation and meeting audio to the selected region. Meetings recognize individual speakers; microphone and call audio use separate streams. The key stays in protected storage on this Mac."))
+                    Text(settings.speechSelection == .localWithSonioxMeetings
+                         ? L("Dictation stays on your Mac. Meetings still use Soniox.")
+                         : L("Soniox streams dictation and meeting audio to the selected region. Meetings recognize individual speakers; microphone and call audio use separate streams. The key stays in protected storage on this Mac."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if settings.asrEngine != "soniox" {
+            if settings.dictationEngine != "soniox" {
                 DisclosureGroup(L("Model options")) {
-                    Toggle(L(settings.asrEngine == "nemotron"
-                        ? "Keep Nemotron ready for one minute between uses"
+                    Toggle(L(settings.dictationEngine == "nemotron"
+                        ? "Keep Nemotron ready for live dictation (uses more memory)"
                         : "Keep the speech model loaded (faster, uses more memory)"), isOn: $settings.keepModelLoaded)
                 }
             }
@@ -358,6 +336,11 @@ struct SettingsView: View {
             ShortcutSettingsRow(target: .meeting)
         }
         Section(L("Recording")) {
+            languagePicker("Spoken language", selection: $settings.language)
+            if settings.language == "auto" {
+                detectionLanguagePicker(selection: $settings.savedMeetingAutoLanguages,
+                    suggested: [], engine: settings.asrEngine)
+            }
             Toggle(L("Show floating panel"), isOn: $settings.showHUD)
             Toggle(L("Keep raw meeting audio after transcribing"), isOn: $settings.keepRecordings)
         }
@@ -538,24 +521,77 @@ struct SettingsView: View {
         }
     }
 
-    private var detectionLanguageDescription: String {
-        if settings.autoLanguages.isEmpty {
+    private func languagePicker(_ title: String, selection: Binding<String>) -> some View {
+        Picker(L(title), selection: selection) {
+            Text(L("Auto-detect")).tag("auto")
+            ForEach(L10n.detectableLanguages, id: \.code) { language in
+                Text(language.name).tag(language.code)
+            }
+            let selected = selection.wrappedValue
+            if selected != "auto", !L10n.detectableLanguages.contains(where: { $0.code == selected }) {
+                Text(L("Custom: ") + selected).tag(selected)
+            }
+        }
+    }
+
+    private var sonioxSystemLanguages: [String] {
+        guard settings.dictationEngine == "soniox" else { return [] }
+        let hints = SonioxConfiguration.dictationLanguageHints(selected: "auto", savedAutomatic: nil)
+        return hints.strict ? hints.codes : []
+    }
+
+    private func detectionLanguagePicker(selection: Binding<[String]?>, suggested: [String], engine: String) -> some View {
+        let selected = selection.wrappedValue ?? suggested
+        return DisclosureGroup(L("Detection languages")) {
+            Text(detectionLanguageDescription(selected, inherited: selection.wrappedValue == nil, engine: engine))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !selected.isEmpty {
+                Button(L("All supported languages")) { selection.wrappedValue = [] }
+            }
+            if !suggested.isEmpty, selection.wrappedValue != nil {
+                Button(L("Use macOS preferred languages")) { selection.wrappedValue = nil }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading, spacing: 4) {
+                ForEach(L10n.detectableLanguages, id: \.code) { language in
+                    Toggle(language.name, isOn: Binding(
+                        get: { (selection.wrappedValue ?? suggested).contains(language.code) },
+                        set: { enabled in
+                            var languages = selection.wrappedValue ?? suggested
+                            languages.removeAll { $0 == language.code }
+                            if enabled { languages.append(language.code) }
+                            selection.wrappedValue = languages
+                        }
+                    )).toggleStyle(.checkbox)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func detectionLanguageDescription(_ selected: [String], inherited: Bool, engine: String) -> String {
+        if selected.isEmpty {
             return L("Detects any language supported by the speech engine.")
         }
-        switch settings.asrEngine {
+        switch engine {
         case "soniox":
-            return L("Soniox uses the selected languages as strict recognition hints.")
+            return inherited
+                ? L("Soniox uses your preferred macOS languages to reduce mistakes in Czech dictation.")
+                : L("Soniox uses the selected languages as strict recognition hints.")
         case "parakeet":
             return L("Parakeet detects languages automatically. A single selection can help distinguish scripts.")
         default:
-            return settings.autoLanguages.count == 1
+            return selected.count == 1
                 ? L("Nemotron uses the selected language.")
-                : L("Nemotron detects among all supported languages. Select one language to limit detection.")
+                : L("Nemotron detects automatically when several languages are selected.")
         }
     }
 
     private var speechEngineDescription: String {
-        switch settings.asrEngine {
+        if settings.speechSelection == .localWithSonioxMeetings {
+            return L("Dictation stays on your Mac. Meetings still use Soniox.")
+        }
+        switch settings.dictationEngine {
         case "soniox":
             return L("Live words appear while you speak. Audio is processed in your selected Soniox region.")
         case "nemotron":
@@ -568,6 +604,11 @@ struct SettingsView: View {
     }
 
     private var dataFlowDescription: String {
+        if settings.speechSelection == .localWithSonioxMeetings {
+            return settings.cleanMeetings && settings.dictationCleanupModel == "gpt-5-nano"
+                ? L("Dictation stays on your Mac. Meeting audio goes to Soniox and meeting notes send transcript text to OpenAI.")
+                : L("Dictation stays on your Mac. Meetings still use Soniox.")
+        }
         if settings.asrEngine == "soniox", settings.cleanMeetings,
            settings.dictationCleanupModel == "gpt-5-nano" {
             return L("Dictation and meeting audio go to Soniox. Enabled meeting notes send transcript text to OpenAI; dictation has no extra AI request. Saved history remains on this Mac.")
@@ -708,13 +749,17 @@ public extension Notification.Name {
 /// Mirror of SettingsStore so SwiftUI bindings work with plain @State.
 struct SettingsSnapshot: Equatable {
     var language = SettingsStore.shared.language
-    var autoLanguages = SettingsStore.shared.autoLanguages
+    var dictationLanguage = SettingsStore.shared.dictationLanguage
+    var savedDictationAutoLanguages = SettingsStore.shared.savedDictationAutoLanguages
+    var savedMeetingAutoLanguages = SettingsStore.shared.savedAutoLanguages
+    var liveInsertion = SettingsStore.shared.liveInsertion
     var pushToTalk = SettingsStore.shared.pushToTalk
     var showHUD = SettingsStore.shared.showHUD
     var pauseMedia = SettingsStore.shared.pauseMediaWhileRecording
     var appearance = SettingsStore.shared.appearance
-    var asrEngine = SettingsStore.shared.asrEngine
-    var offlineDictation = SettingsStore.shared.offlineDictation
+    var speechSelection = SettingsStore.shared.speechSelection
+    var asrEngine: String { speechSelection.meetingEngine }
+    var dictationEngine: String { speechSelection.dictationEngine }
     var sonioxRegion = SettingsStore.shared.sonioxRegion
     var uiLanguage = SettingsStore.shared.uiLanguage
     var cleanDictation = SettingsStore.shared.cleanDictation
@@ -731,20 +776,23 @@ struct SettingsSnapshot: Equatable {
     @MainActor
     func apply(changedFrom old: SettingsSnapshot) {
         let s = SettingsStore.shared
-        if language != old.language { s.language = language }
-        if autoLanguages != old.autoLanguages { s.autoLanguages = autoLanguages }
-        if asrEngine != old.asrEngine { s.asrEngine = asrEngine }
-        if offlineDictation != old.offlineDictation {
-            s.offlineDictation = offlineDictation
-            if offlineDictation && !CaptureState.isActive {
-                Task { await Transcriber.shared.preloadForDictation() }
-            }
+        if language != old.language { s.setMeetingLanguage(language) }
+        if dictationLanguage != old.dictationLanguage { s.dictationLanguage = dictationLanguage }
+        if savedDictationAutoLanguages != old.savedDictationAutoLanguages {
+            s.savedDictationAutoLanguages = savedDictationAutoLanguages
         }
-        if asrEngine != old.asrEngine
-            || (asrEngine == "nemotron" && (language != old.language || autoLanguages != old.autoLanguages)) {
+        if savedMeetingAutoLanguages != old.savedMeetingAutoLanguages {
+            s.setMeetingAutoLanguages(savedMeetingAutoLanguages ?? [])
+        }
+        if speechSelection != old.speechSelection {
+            s.speechSelection = speechSelection
             Task { await Transcriber.shared.selectEngine(asrEngine) }
+        } else if dictationEngine == "nemotron", !CaptureState.isActive,
+                  dictationLanguage != old.dictationLanguage || savedDictationAutoLanguages != old.savedDictationAutoLanguages {
+            Task { await Transcriber.shared.preloadForDictation() }
         }
         if sonioxRegion != old.sonioxRegion { s.sonioxRegion = sonioxRegion }
+        if liveInsertion != old.liveInsertion { s.liveInsertion = liveInsertion }
         if pushToTalk != old.pushToTalk { s.pushToTalk = pushToTalk }
         if showHUD != old.showHUD {
             s.showHUD = showHUD

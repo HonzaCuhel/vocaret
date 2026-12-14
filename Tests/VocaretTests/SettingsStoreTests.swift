@@ -18,6 +18,12 @@ final class SettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testLiveInsertionRequiresAnExplicitChoiceAndPersists() {
+        XCTAssertFalse(store.liveInsertion)
+        store.liveInsertion = true
+        XCTAssertTrue(SettingsStore(defaults: suiteDefaults).liveInsertion)
+    }
+
     func testDefaults() {
         XCTAssertEqual(store.language, "auto")
         XCTAssertEqual(store.autoLanguages, [])
@@ -39,10 +45,67 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.llmPort, 8765)
     }
 
-    func testDefaultAutoDetectionDoesNotExcludeGermanOrOtherLanguages() {
+    func testDictationLanguageInheritsOldSettingsAndPersistsIndependently() {
+        store.language = "en"
+        XCTAssertEqual(store.dictationLanguage, "en")
+        XCTAssertNil(suiteDefaults.object(forKey: "dictationLanguage"))
+
+        store.dictationLanguage = "cs"
+        store.setMeetingLanguage("de")
+
+        let reread = SettingsStore(defaults: suiteDefaults)
+        XCTAssertEqual(reread.dictationLanguage, "cs")
+        XCTAssertEqual(reread.language, "de")
+
+        reread.dictationLanguage = "auto"
+        XCTAssertEqual(store.dictationLanguage, "auto")
+        XCTAssertEqual(store.language, "de")
+    }
+
+    func testChangingMeetingLanguageKeepsPreviouslyInheritedDictationLanguage() {
+        store.language = "cs"
+        store.setMeetingLanguage("en")
+
+        XCTAssertEqual(store.language, "en")
+        XCTAssertEqual(store.dictationLanguage, "cs")
+    }
+
+    func testDictationAutomaticPolicyRemainsSeparateFromMeetings() {
+        store.autoLanguages = ["cs"]
+        XCTAssertEqual(store.dictationAutoLanguages, ["cs"])
+
+        store.setMeetingAutoLanguages(["en"])
+        XCTAssertEqual(store.dictationAutoLanguages, ["cs"])
+        store.savedDictationAutoLanguages = []
+        XCTAssertEqual(store.savedDictationAutoLanguages, [])
+        XCTAssertEqual(store.autoLanguages, ["en"])
+
+        store.savedDictationAutoLanguages = nil
+        let reread = SettingsStore(defaults: suiteDefaults)
+        XCTAssertNil(reread.savedDictationAutoLanguages)
+        XCTAssertEqual(reread.autoLanguages, ["en"])
+    }
+
+    func testNewMeetingRestrictionDoesNotRestrictDictation() {
+        store.setMeetingAutoLanguages(["en"])
+        XCTAssertNil(store.savedDictationAutoLanguages)
+        XCTAssertEqual(store.autoLanguages, ["en"])
+    }
+
+    func testUnsetAndExplicitUnrestrictedDetectionAreDistinct() {
         XCTAssertEqual(store.language, "auto")
-        XCTAssertTrue(store.autoLanguages.isEmpty, "An unset preference must let the engine detect any supported language")
+        XCTAssertTrue(store.autoLanguages.isEmpty)
+        XCTAssertNil(store.savedAutoLanguages)
         XCTAssertNil(suiteDefaults.object(forKey: "autoLanguages"), "Reading defaults must not persist a language restriction")
+
+        store.autoLanguages = []
+        let reread = SettingsStore(defaults: suiteDefaults)
+        XCTAssertEqual(reread.autoLanguages, [])
+        XCTAssertEqual(reread.savedAutoLanguages, [])
+
+        reread.savedAutoLanguages = nil
+        XCTAssertTrue(store.autoLanguages.isEmpty)
+        XCTAssertNil(store.savedAutoLanguages)
     }
 
     func testSavedLanguageRestrictionIsPreserved() {
@@ -91,6 +154,34 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reread.llmPort, 9999)
     }
 
+    func testLegacyOfflineSelectionRemainsLocalUntilSonioxIsExplicitlyChosen() {
+        store.asrEngine = "soniox"
+        store.offlineDictation = true
+        XCTAssertEqual(store.speechSelection, .localWithSonioxMeetings)
+        XCTAssertEqual(store.dictationEngine, "nemotron")
+        XCTAssertEqual(store.asrEngine, "soniox")
+
+        store.speechSelection = .soniox
+        let reread = SettingsStore(defaults: suiteDefaults)
+        XCTAssertFalse(reread.offlineDictation)
+        XCTAssertEqual(reread.dictationEngine, "soniox")
+        XCTAssertEqual(reread.asrEngine, "soniox")
+    }
+
+    func testSelectingSpeechModeSetsBothRoutesAndClearsStaleOverrides() {
+        store.speechSelection = .localWithSonioxMeetings
+        XCTAssertTrue(store.offlineDictation)
+        XCTAssertEqual(store.dictationEngine, "nemotron")
+        XCTAssertEqual(store.asrEngine, "soniox")
+        store.speechSelection = .parakeet
+        XCTAssertFalse(store.offlineDictation)
+        XCTAssertEqual(store.dictationEngine, "parakeet")
+        XCTAssertEqual(store.asrEngine, "parakeet")
+        store.speechSelection = .nemotron
+        XCTAssertEqual(store.dictationEngine, "nemotron")
+        XCTAssertEqual(store.asrEngine, "nemotron")
+    }
+
     func testSonioxEngineAndRegionRoundTrip() {
         store.asrEngine = "SONIOX"
         store.sonioxRegion = "us"
@@ -131,11 +222,13 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(ModelLifecyclePolicy.preloadTarget(engine: "soniox"), .none)
     }
 
-    func testNemotronAndTheSonioxFallbackDoNotLoadAtIdleStartup() {
-        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true))
-        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "soniox", keepLoaded: true))
-        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: true))
-        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: false))
+    func testOnlyWarmSelectedLocalModelsAndNeverDownloadNemotronAtLaunch() {
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true, cachedStream: false))
+        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: true, cachedStream: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "nemotron", keepLoaded: false, cachedStream: true))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "soniox", keepLoaded: true, cachedStream: true))
+        XCTAssertTrue(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: true, cachedStream: false))
+        XCTAssertFalse(ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: "parakeet", keepLoaded: false, cachedStream: false))
     }
 
     func testSwitchingBetweenSonioxAndNemotronKeepsCachedCompatibleModelWarm() {

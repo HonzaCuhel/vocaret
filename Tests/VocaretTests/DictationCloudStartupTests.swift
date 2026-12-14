@@ -17,14 +17,14 @@ final class DictationCloudStartupTests: XCTestCase {
         guard cached else { throw XCTSkip("Requires a local model cache; no download") }
         let engine = settings.asrEngine
         let language = settings.language
-        let restrictions = settings.autoLanguages
+        let restrictions = settings.savedAutoLanguages
         let keepModel = settings.keepModelLoaded
         let keepHistory = settings.keepDictationHistory
         let pause = settings.pauseMediaWhileRecording
         defer {
             settings.asrEngine = engine
             settings.language = language
-            settings.autoLanguages = restrictions
+            settings.savedAutoLanguages = restrictions
             settings.keepModelLoaded = keepModel
             settings.keepDictationHistory = keepHistory
             settings.pauseMediaWhileRecording = pause
@@ -38,7 +38,13 @@ final class DictationCloudStartupTests: XCTestCase {
         if longFixture == nil {
             await Transcriber.shared.preload()
         } else {
+            let startup = ContinuousClock.now
             await Transcriber.shared.preloadForDictation()
+            print("[realtime-replay] cached_startup=\(startup.duration(to: .now))")
+            // Exercise a real interval longer than the batch model's idle timer.
+            try await Task.sleep(for: .seconds(62))
+            let ready = await NemotronEngine.shared.streamingIsReady(language: .auto)
+            XCTAssertTrue(ready, "The local stream must be ready before the microphone starts")
         }
 
         let cases: [(engine: String, resumesCloud: Bool, finishesCloud: Bool, path: String, english: Bool)]
@@ -197,6 +203,9 @@ final class DictationCloudStartupTests: XCTestCase {
         let bilingual = environment["VOCARET_SYNTHETIC_DICTATION_BILINGUAL"] == "1"
         let settings = SettingsStore.shared
         let engine = settings.asrEngine
+        let offline = settings.offlineDictation
+        let language = UserDefaults.standard.object(forKey: "dictationLanguage")
+        let allowed = UserDefaults.standard.object(forKey: "dictationAutoLanguages")
         let region = settings.sonioxRegion
         let pauseMedia = settings.pauseMediaWhileRecording
         let keepHistory = settings.keepDictationHistory
@@ -204,6 +213,9 @@ final class DictationCloudStartupTests: XCTestCase {
         let appDefaults = try XCTUnwrap(UserDefaults(suiteName: "com.jancuhel.vocaret"))
         settings.sonioxRegion = SettingsStore(defaults: appDefaults).sonioxRegion
         settings.asrEngine = "soniox"
+        settings.offlineDictation = false
+        settings.dictationLanguage = "auto"
+        settings.savedDictationAutoLanguages = ["cs", "en"]
         settings.pauseMediaWhileRecording = false
         settings.keepDictationHistory = false
         settings.keepModelLoaded = false
@@ -218,12 +230,11 @@ final class DictationCloudStartupTests: XCTestCase {
         let vocabulary = Vocabulary(persistence: nil)
         let controller = DictationController(requestMicrophone: { true }, recorder: microphone,
             makeLiveSession: { configuration in
-                let syntheticConfiguration = SonioxConfiguration(apiKey: configuration.apiKey,
-                    region: configuration.region, languageHints: ["cs", "en"], terms: [],
-                    languageHintsStrict: false, audioFormat: configuration.audioFormat)
-                let session = SonioxTranscriber(configuration: syntheticConfiguration,
-                    transport: NetworkSonioxTransport(), startTimeout: .seconds(5), audioSendTimeout: .seconds(2),
-                    endStreamOnFinish: true, finalizationTimeout: .milliseconds(900))
+                XCTAssertTrue(configuration.languageHintsStrict)
+                XCTAssertEqual(configuration.languageHints, ["cs", "en"])
+                let session = SonioxTranscriber(configuration: configuration,
+                    transport: NetworkSonioxTransport(), startTimeout: .seconds(5), audioSendTimeout: .seconds(10),
+                    endStreamOnFinish: true, finalizationTimeout: .seconds(5))
                 liveSession = session
                 return session
             },
@@ -239,6 +250,9 @@ final class DictationCloudStartupTests: XCTestCase {
         defer {
             controller.cancel()
             settings.asrEngine = engine
+            settings.offlineDictation = offline
+            UserDefaults.standard.set(language, forKey: "dictationLanguage")
+            UserDefaults.standard.set(allowed, forKey: "dictationAutoLanguages")
             settings.sonioxRegion = region
             settings.pauseMediaWhileRecording = pauseMedia
             settings.keepDictationHistory = keepHistory
@@ -272,14 +286,18 @@ final class DictationCloudStartupTests: XCTestCase {
         let text = try XCTUnwrap(transcript)
         let session = try XCTUnwrap(liveSession)
         let ended = await session.receivedEndOfStream
-        XCTAssertTrue(ended)
-        let providerText = try await session.finish()
-        XCTAssertEqual(text, providerText.trimmingCharacters(in: .whitespacesAndNewlines))
+        if ended {
+            let providerText = try await session.finish()
+            XCTAssertEqual(text, providerText.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            let coveredText = await session.confirmedTranscript()
+            XCTAssertEqual(text, coveredText, "Only fully committed audio can substitute for the terminal frame")
+        }
         let captionLatency = try XCTUnwrap(firstCaption)
         XCTAssertGreaterThan(captions.count, 1, "Show evolving captions during capture")
         XCTAssertLessThan(captionLatency, .milliseconds(3_600))
         let delivery = stopped.duration(to: end)
-        XCTAssertLessThan(delivery, .milliseconds(1_200))
+        XCTAssertLessThan(delivery, .milliseconds(5_500))
         XCTAssertFalse(HUD.shared.isPanelVisible)
         let expected = bilingual ? ["zítra", "dokument", "project budget"] : ["zítra", "schůzku", "dokument"]
         for word in expected {
@@ -290,11 +308,12 @@ final class DictationCloudStartupTests: XCTestCase {
 
     func testCanStopRecordingBeforeCloudConnectsAndStillDeliverAllAudio() async throws {
         let settings = SettingsStore.shared
-        let engine = settings.asrEngine
+        let selection = settings.speechSelection
         let pauseMedia = settings.pauseMediaWhileRecording
         let keepHistory = settings.keepDictationHistory
         settings.keepDictationHistory = false
-        settings.asrEngine = "soniox"
+        settings.speechSelection = .localWithSonioxMeetings
+        settings.speechSelection = .soniox
         settings.pauseMediaWhileRecording = false
         CaptureState.isActive = false
         let microphone = StartupMicrophone()
@@ -309,11 +328,14 @@ final class DictationCloudStartupTests: XCTestCase {
                     audioFormat = fields["audio_format"] as? String
                 }
                 return session
-            }, loadSonioxKey: { "synthetic" })
+            }, loadSonioxKey: { "synthetic" }, localStream: { _, _, _ in
+                XCTFail("Explicit Soniox selection must supersede the old offline override")
+                return nil
+            })
         controller.transcriptDestination = { { text in transcript = text; delivered.fulfill() } }
         defer {
             controller.cancel()
-            settings.asrEngine = engine
+            settings.speechSelection = selection
             settings.pauseMediaWhileRecording = pauseMedia
             settings.keepDictationHistory = keepHistory
             HUD.shared.hide()

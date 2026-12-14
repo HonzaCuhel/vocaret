@@ -61,6 +61,9 @@ public final class DictationController {
 
     public var transcriptDestination: (() -> ((String) -> Void)?)?
     private var recordingDestination: ((String) -> Void)?
+    private var draftCleanup: Task<Void, Never>?
+    private var liveInsertion: LiveTextInsertion?
+    private var recordingTarget: Task<TextInsertionTarget?, Never>?
     public var onStateChange: ((State) -> Void)?
 
     private let recorder: any DictationMicrophone
@@ -174,6 +177,10 @@ public final class DictationController {
     }
 
     public func cancel() {
+        if let cleanup = liveInsertion?.cancel() { draftCleanup = cleanup }
+        liveInsertion = nil
+        recordingTarget?.cancel()
+        recordingTarget = nil
         if isStarting {
             startupGeneration &+= 1
             startupTask?.cancel()
@@ -237,10 +244,22 @@ public final class DictationController {
 
     private func start() {
         recordingDestination = transcriptDestination?()
+        recordingTarget?.cancel()
+        liveInsertion = nil
+        recordingTarget = recordingDestination == nil ? TextInserter.captureTargetWhenReady(after: draftCleanup) : nil
+        draftCleanup = nil
         recordingNotice = nil
         isStarting = true
         startupGeneration &+= 1
         let owner = startupGeneration
+        if SettingsStore.shared.liveInsertion, let recordingTarget {
+            Task { [weak self] in
+                guard let target = await recordingTarget.value, let self,
+                      self.startupGeneration == owner, self.isStarting || self.state == .recording,
+                      let field = TextInserter.liveField(for: target) else { return }
+                self.liveInsertion = LiveTextInsertion(field: field)
+            }
+        }
         HUD.shared.beginDictation(status: L("Preparing microphone…"), hint: L("Esc cancels"))
         registerCancelHotkey()
         startupTask = Task { @MainActor in
@@ -249,6 +268,9 @@ public final class DictationController {
                     isStarting = false
                     startupTask = nil
                     if state == .idle {
+                        recordingTarget?.cancel()
+                        recordingTarget = nil
+                        liveInsertion = nil
                         CaptureState.isActive = false
                         unregisterCancelHotkey()
                     }
@@ -263,7 +285,7 @@ public final class DictationController {
             }
             guard state == .idle else { return }
             recordingEngine = SettingsStore.shared.dictationEngine
-            guard recordingEngine == "soniox" || Transcriber.configuredDecoder(for: recordingEngine) != nil else {
+            guard recordingEngine == "soniox" || Transcriber.configuredDecoder(for: recordingEngine, dictation: true) != nil else {
                 HUD.shared.flash(TranscriberError.unsupportedLanguage.localizedDescription, seconds: 5)
                 return
             }
@@ -318,7 +340,7 @@ public final class DictationController {
                 return
             } catch {
                 let fallback = Transcriber.localRecoveryEngine
-                guard Self.isRecordingStorageError(error), Transcriber.configuredDecoder(for: fallback) != nil else {
+                guard Self.isRecordingStorageError(error), Transcriber.configuredDecoder(for: fallback, dictation: true) != nil else {
                     throw error
                 }
                 cancelLiveCapture()
@@ -329,8 +351,10 @@ public final class DictationController {
 
         let settings = SettingsStore.shared
         let language = recordingEngine == "nemotron"
-            ? NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) : nil
-        let buffer = language.map { _ in LiveAudioChunkBuffer(capacity: 600) }
+            ? NemotronEngine.language(selected: settings.dictationLanguage, allowed: settings.dictationAutoLanguages) : nil
+        // A cold Core ML compilation can exceed a minute. Allow up to two
+        // minutes of pending packets without falling back to another model.
+        let buffer = language.map { _ in LiveAudioChunkBuffer(capacity: 1_200) }
         liveAudioBuffer = buffer
         if let buffer { recorder.onSamples = { buffer.yield($0) } }
         try recorder.startInMemory()
@@ -391,15 +415,15 @@ public final class DictationController {
             }
             try Task.checkCancellation()
             let settings = SettingsStore.shared
-            let explicitHints = settings.language == "auto" ? settings.autoLanguages : [settings.language]
-            let hints = explicitHints.isEmpty
-                ? SonioxConfiguration.preferredLanguageHints(Locale.preferredLanguages) : explicitHints
+            let hints = SonioxConfiguration.dictationLanguageHints(
+                selected: settings.dictationLanguage, savedAutomatic: settings.savedDictationAutoLanguages
+            )
             let configuration = SonioxConfiguration(
                 apiKey: apiKey,
                 region: SonioxRegion(rawValue: settings.sonioxRegion) ?? .eu,
-                languageHints: hints,
+                languageHints: hints.codes,
                 terms: Self.sonioxTerms(from: vocabulary().terms),
-                languageHintsStrict: !explicitHints.isEmpty,
+                languageHintsStrict: hints.strict,
                 audioFormat: .signed16
             )
             let session: any LiveTranscriptionSession
@@ -408,7 +432,7 @@ public final class DictationController {
                 let backupReady = await Transcriber.shared.cloudFallbackIsReady()
                 session = SonioxTranscriber(configuration: configuration, transport: NetworkSonioxTransport(),
                     startTimeout: .seconds(5), audioSendTimeout: backupReady ? .seconds(2) : .seconds(10),
-                    endStreamOnFinish: true, finalizationTimeout: backupReady ? .milliseconds(900) : .seconds(5))
+                    endStreamOnFinish: false, finalizationTimeout: backupReady ? .milliseconds(900) : .seconds(5))
             }
             return try await withTaskCancellationHandler {
                 do {
@@ -426,6 +450,7 @@ public final class DictationController {
                             }
                             self.cloudPartialAt = .now
                             self.publishCaption(partial, source: "Soniox")
+                            self.liveInsertion?.preview(partial)
                         }
                     }
                     Log.info("Soniox dictation connection ready in \(connectionStart.duration(to: .now))")
@@ -484,6 +509,7 @@ public final class DictationController {
                         HUD.shared.update(L("Local transcription"))
                     }
                     self.publishCaption(partial, source: "Nemotron streaming")
+                    self.liveInsertion?.preview(partial)
                 }
             }
             let text: String?
@@ -551,9 +577,11 @@ public final class DictationController {
         let engine = recordingEngine
         let settings = SettingsStore.shared
         let continuous = engine == "soniox" || (engine == "nemotron"
-            && NemotronEngine.language(selected: settings.language, allowed: settings.autoLanguages) != nil)
+            && NemotronEngine.language(selected: settings.dictationLanguage, allowed: settings.dictationAutoLanguages) != nil)
         speechWatcher?.cancel()
         speechWatcher = Task { [weak self] in
+            // No need to poll microphone activity for a cold cloud backup.
+            if engine == "soniox", await !Transcriber.shared.cloudFallbackIsReady() { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard let self, !Task.isCancelled else { return }
@@ -646,7 +674,11 @@ public final class DictationController {
     }
 
     private func finish(trigger: StopTrigger) {
+        let insertion = liveInsertion
+        insertion?.stopPreviews()
         let destination = recordingDestination
+        let target = recordingTarget
+        recordingTarget = nil
         speechWatcher?.cancel()
         speechWatcher = nil
         let activity = recorder.activitySnapshot()
@@ -680,11 +712,11 @@ public final class DictationController {
             status: engine == "soniox" ? L("Finalizing…") : L("Transcribing locally…"),
             hint: L("Esc cancels")
         )
-        // Remember where the text should go — the user may switch apps while
-        // we transcribe, and we must not paste into an unrelated window.
-        let targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-
         startTranscriptionJob(recovery: recovery) { [self] thisJobGeneration in
+            defer {
+                if let cleanup = insertion?.cancel() { draftCleanup = cleanup }
+                if liveInsertion === insertion { liveInsertion = nil }
+            }
             do {
                 let hasLocalSpeech = recovery != nil
                     ? activity.peakEnergy > UtteranceChunker().absoluteThreshold
@@ -749,9 +781,9 @@ public final class DictationController {
                 case .useCloudTranscript:
                     text = cloudText ?? ""
                     modelLabel = "Soniox \(SonioxConfiguration.model)"
-                    transcriptLanguage = SettingsStore.shared.language == "auto"
+                    transcriptLanguage = SettingsStore.shared.dictationLanguage == "auto"
                         ? cloudLanguage
-                        : SettingsStore.shared.language
+                        : SettingsStore.shared.dictationLanguage
                 case .transcribeLocally:
                     if let cloudFailure {
                         Log.warn("Soniox unavailable; using retained local audio (\(cloudFailure))")
@@ -795,6 +827,7 @@ public final class DictationController {
                     HUD.shared.flash("Nothing recognized")
                     return
                 }
+                let recognizedAt = ContinuousClock.now
                 let finalized = try await DictationFinalizer.finalize(
                     rawText: text,
                     recordingSeconds: recordingSeconds,
@@ -806,6 +839,7 @@ public final class DictationController {
                         TranscriptCorrector.apply($0, vocabulary: vocabulary(), language: transcriptLanguage)
                     }
                 )
+                let correctedAt = ContinuousClock.now
                 let outcome = try await DictationFinalizer.deliver(
                     finalized,
                     history: .shared,
@@ -815,14 +849,23 @@ public final class DictationController {
                             destination($0)
                             return nil
                         }
-                        return await TextInserter.insert($0, targetPID: targetPID)
+                        if let result = await insertion?.finish($0) { return result }
+                        return await TextInserter.insert($0, into: target?.value)
                     }
                 )
                 try Task.checkCancellation()
                 Log.info("Dictation delivered in \(stoppedAt.duration(to: .now)) after stop")
-                if outcome == .modifiersHeld {
+                Log.info("Dictation stages recognition=\(stoppedAt.duration(to: recognizedAt)) correction=\(recognizedAt.duration(to: correctedAt)) delivery=\(correctedAt.duration(to: .now))")
+                switch outcome {
+                case .noAccessibility:
+                    HUD.shared.flash(L("Accessibility required · Copied to clipboard"), seconds: 4)
+                case .targetChanged:
+                    HUD.shared.flash(L("Focus changed · Copied to clipboard"), seconds: 3)
+                case .pasteUnconfirmed:
+                    HUD.shared.flash(L("Paste unconfirmed · Use Copy Last"), seconds: 4)
+                case .modifiersHeld:
                     HUD.shared.flash(L("Copied to clipboard"), seconds: 1.2)
-                } else {
+                case .cancelled, .insertedViaAccessibility, .pastedViaClipboard, nil:
                     HUD.shared.hide()
                 }
             } catch is CancellationError {
@@ -889,7 +932,7 @@ public final class DictationController {
     }
 
     private static func localModelLabel(for engine: String) -> String {
-        Transcriber.configuredDecoder(for: engine)?.modelLabel ?? engine
+        Transcriber.configuredDecoder(for: engine, dictation: true)?.modelLabel ?? engine
     }
 
     private func registerCancelHotkey() {

@@ -25,11 +25,12 @@ enum ModelLifecyclePolicy {
         }
     }
 
-    static func shouldPreloadOnLaunch(engine: String, keepLoaded: Bool) -> Bool {
+    static func shouldPreloadOnLaunch(engine: String, keepLoaded: Bool, cachedStream: Bool) -> Bool {
         guard keepLoaded else { return false }
         switch preloadTarget(engine: engine) {
         case .parakeet: return true
-        case .none, .nemotron: return false
+        case .nemotron: return cachedStream
+        case .none: return false
         }
     }
 

@@ -477,6 +477,10 @@ public final class MeetingController {
                 }
             }
             await operation()
+            if generation == owner, SettingsStore.shared.dictationEngine == "nemotron" {
+                // Restore dictation only after local meeting notes have released their model.
+                Task { await Transcriber.shared.preloadForDictation() }
+            }
         }
     }
 

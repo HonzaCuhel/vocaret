@@ -39,8 +39,10 @@ Change the shortcuts in **Settings → Dictation** or **Meetings**. Changes appl
 ![Vocaret’s floating recorder showing a Czech live caption, with Cancel and Stop controls](assets/floating-recorder.png)
 
 - **Dictation.** The floating bar shows live words and microphone activity. Allow **Microphone** to record and **Accessibility** to insert text. Without Accessibility, copy the result from the clipboard.
+- **Type while speaking.** Enable this in Settings → Dictation to see draft words at the cursor with Soniox Live or streaming Nemotron. Start with a caret in an editable field. Moving the caret or changing fields interrupts live typing. Use **Copy Last** for the final text if Vocaret cannot confirm an edit. Esc removes a draft only while its original field, text and caret still match. Fields without live editing support use normal insertion on release.
 - **Meetings.** Allow **System Audio Recording** to capture the call alongside your microphone. Local transcripts distinguish **Me** and **Them**. Soniox can label individual speakers within a track. Tell everyone before recording and use headphones to reduce echo.
 - **Notes and playback.** Choose local Qwen or GPT-5 nano for optional meeting notes. Vocaret can pause Spotify, Music, or supported browser playback while you record. Browser automation permissions are only needed for that option.
+- **Meetings in Codex.** The optional [read-only MCP server](docs/meetings-mcp.md) can list, search, and read saved meeting notes and transcripts.
 
 ## Speech engines and performance
 
@@ -50,7 +52,11 @@ Change the shortcuts in **Settings → Dictation** or **Meetings**. Changes appl
 | **Parakeet** | Local Core ML | An alternative local engine. Downloads its model on first use. |
 | **Soniox Live** | Optional paid cloud service | Live dictation and meetings with a user-supplied API key. Choose Soniox in Settings and select a processing region. A failed stream can use the retained audio for local recovery. |
 
-The first local use downloads and prepares a model. Keeping Nemotron ready leaves it loaded for **up to 60 seconds idle** when enabled. This is a setting. The disk figure above is the sum of model file sizes in the streaming cache on one Apple Silicon Mac.
+Choose a fixed spoken language in **Settings → Dictation** for single-language dictation. Auto-detect supports switching languages as you speak. Meetings have their own language setting.
+
+Choose **Soniox Live** to stream dictation and meetings to Soniox. Choose **Nemotron · Soniox for meetings** for local dictation and cloud meetings. Existing offline dictation settings keep that split on upgrade.
+
+The first local use downloads and prepares a model. With **Keep Nemotron ready for live dictation** enabled, Vocaret loads the cached streaming model in the background and keeps it ready between dictations. Cold preparation can still take time after launch. Turn this off to release it after dictation. The disk figure above is the sum of model file sizes in the streaming cache on one Apple Silicon Mac.
 
 Local meetings decode passages as they become available and keep recovery audio on disk. The final wait includes any outstanding speech processing and optional AI notes. Turning meeting notes off avoids loading a separate local notes model. More detail on data flow and how to keep or delete audio is in [Privacy](PRIVACY.md).
 

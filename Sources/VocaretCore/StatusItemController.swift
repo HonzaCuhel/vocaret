@@ -96,7 +96,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
             item.representedObject = code
             languageMenu.addItem(item)
         }
-        let languageItem = NSMenuItem(title: L("Language"), action: nil, keyEquivalent: "")
+        let languageItem = NSMenuItem(title: L("Dictation language"), action: nil, keyEquivalent: "")
         languageItem.submenu = languageMenu
         more.addItem(languageItem)
 
@@ -214,7 +214,7 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
             if let code = item.representedObject as? String {
                 let selected = code.hasPrefix("appearance:")
                     ? settings.appearance == String(code.dropFirst("appearance:".count))
-                    : settings.language == code
+                    : settings.dictationLanguage == code
                 item.state = selected ? .on : .off
             }
             switch item.action {
@@ -250,7 +250,11 @@ public final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func selectLanguage(_ sender: NSMenuItem) {
         if let code = sender.representedObject as? String, !code.hasPrefix("appearance:") {
-            SettingsStore.shared.language = code
+            let settings = SettingsStore.shared
+            settings.dictationLanguage = code
+            if settings.dictationEngine == "nemotron", !CaptureState.isActive {
+                Task { await Transcriber.shared.preloadForDictation() }
+            }
             refresh()
         }
     }

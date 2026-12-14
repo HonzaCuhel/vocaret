@@ -32,30 +32,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             MainWindowController.shared.show()
         }
 
-        // A cached stream can warm up in the background after an explicit
-        // offline dictation selection. The usual idle timer still unloads it.
-        let settings = SettingsStore.shared
-        if settings.offlineDictation, settings.asrEngine == "soniox", settings.keepModelLoaded,
-           NemotronEngine.hasCachedStreamingModel(in: settings.modelsDir) {
-            Task { await Transcriber.shared.preloadForDictation() }
-        }
-
         Task { @MainActor in
             let settings = SettingsStore.shared
             let target = ModelLifecyclePolicy.preloadTarget(engine: settings.dictationEngine)
-            let preloads = ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.dictationEngine,
-                keepLoaded: settings.keepModelLoaded)
+            let preloads = Transcriber.shouldPreloadForDictation
             if preloads {
                 await Transcriber.shared.preloadForDictation()
+                AppModel.shared.refreshStatus()
             }
-            let ready: Bool
-            if target == .none {
-                ready = await Transcriber.shared.isReady
-            } else if !preloads {
-                ready = true
-            } else {
-                ready = await Transcriber.shared.isReady
-            }
+            let ready = target != .none && !preloads ? true : await Transcriber.shared.isReady
             // Don't talk over an active recording the user already started.
             guard !CaptureState.isActive else { return }
             if !ready {

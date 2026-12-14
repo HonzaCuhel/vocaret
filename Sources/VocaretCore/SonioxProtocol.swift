@@ -67,6 +67,17 @@ struct SonioxConfiguration: Sendable {
         return hints
     }
 
+    static func dictationLanguageHints(
+        selected: String, savedAutomatic: [String]?, preferred: [String] = Locale.preferredLanguages
+    ) -> (codes: [String], strict: Bool) {
+        if selected != "auto" { return ([selected], true) }
+        if let savedAutomatic { return (savedAutomatic, !savedAutomatic.isEmpty) }
+
+        let hints = preferredLanguageHints(preferred)
+        // Soft hints can let similar-sounding languages through on Czech dictations.
+        return (hints, hints.contains("cs"))
+    }
+
     let apiKey: String
     let region: SonioxRegion
     let languageHints: [String]
@@ -227,7 +238,7 @@ struct SonioxTranscriptAccumulator: Sendable {
         for token in response.tokens {
             switch token.text {
             case "<fin>":
-                didFinalize = true
+                if token.isFinal { didFinalize = true }
             case "<end>":
                 continue
             default:
