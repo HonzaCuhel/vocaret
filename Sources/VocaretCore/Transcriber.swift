@@ -70,23 +70,33 @@ public actor Transcriber {
         }
     }
 
-    /// Called at app launch so the first dictation has no model-load latency.
+    /// Prepare the batch model for file transcription.
     public func preload() async {
         await prepare(engine: SettingsStore.shared.asrEngine)
     }
 
-    func preloadForDictation() async {
+    /// Only load an existing Nemotron stream in the background. Downloads
+    /// and repair are reserved for an explicit recording.
+    static var shouldPreloadForDictation: Bool {
         let settings = SettingsStore.shared
-        guard settings.keepModelLoaded else { return }
         let engine = settings.dictationEngine
-        beginPreparation()
-        defer { endPreparation() }
+        let cached = engine == "nemotron" && settings.keepModelLoaded
+            && NemotronEngine.language(selected: settings.dictationLanguage, allowed: settings.dictationAutoLanguages) != nil
+            && NemotronEngine.hasCachedStreamingModel(in: settings.modelsDir)
+        return ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: engine,
+            keepLoaded: settings.keepModelLoaded, cachedStream: cached)
+    }
+
+    func preloadForDictation() async {
+        guard activeMeetings == 0, !Task.isCancelled, Self.shouldPreloadForDictation else { return }
+        let engine = SettingsStore.shared.dictationEngine
         if engine == "nemotron", let language = nemotronLanguage {
-            if await NemotronEngine.shared.prepareStreaming(language: language) { return }
-            guard language == nemotronLanguage else { return }
+            beginPreparation()
+            defer { endPreparation() }
+            _ = await NemotronEngine.shared.prepareStreaming(language: language, cachedOnly: true)
+        } else if engine == "parakeet" {
+            await prepare(engine: engine, dictation: true)
         }
-        guard engine == settings.dictationEngine, settings.keepModelLoaded, !Task.isCancelled else { return }
-        await prepare(engine: engine, dictation: true)
     }
 
     func streamLocalDictation(
@@ -110,10 +120,7 @@ public actor Transcriber {
     }
 
     func applyModelResidencyPreference() async {
-        let settings = SettingsStore.shared
-        if ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: settings.asrEngine, keepLoaded: settings.keepModelLoaded) {
-            await preloadForDictation()
-        }
+        await preloadForDictation()
         scheduleNemotronIdleUnload()
         scheduleUnloadIfConfigured()
     }
@@ -146,7 +153,7 @@ public actor Transcriber {
         cancelNemotronIdleUnload()
         unloadTask?.cancel()
         unloadTask = nil
-        await NemotronEngine.shared.unloadStreamingIfIdle()
+        if activeStreamingDictations == 0 { await NemotronEngine.shared.unloadStreamingIfIdle() }
         await prepare(engine: engine)
     }
 
@@ -183,22 +190,20 @@ public actor Transcriber {
         if !keepingNemotron { await NemotronEngine.shared.unload() }
     }
 
-    /// Keep the same Nemotron instance across local/cloud switches. In cloud
-    /// mode only a model already on disk is eligible for preloading.
+    /// Keep a compatible local stream when only the meeting route changes.
     public func selectEngine(_ engine: String) async {
         let settings = SettingsStore.shared
         guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine)
         else { return }
-        let keepNemotron = ModelLifecyclePolicy.keepsNemotronWarm(engine: engine,
+        let keepNemotron = ModelLifecyclePolicy.keepsNemotronWarm(engine: settings.dictationEngine,
             compatibleLanguage: nemotronLanguage != nil, cached: NemotronEngine.hasCachedModel(in: settings.modelsDir),
             keepLoaded: settings.keepModelLoaded)
         await unload(keepingNemotron: keepNemotron)
         guard ModelLifecyclePolicy.shouldApplySelection(requestedEngine: engine, currentEngine: settings.asrEngine) else { return }
-        if engine == "soniox" {
+        if settings.dictationEngine != "nemotron", activeStreamingDictations == 0 {
             await NemotronEngine.shared.unloadStreamingIfIdle()
-        } else if ModelLifecyclePolicy.shouldPreloadOnLaunch(engine: engine, keepLoaded: settings.keepModelLoaded) {
-            await prepare(engine: engine)
         }
+        await preloadForDictation()
         scheduleNemotronIdleUnload()
     }
 
@@ -434,7 +439,9 @@ public actor Transcriber {
 
     private func unloadIdleNemotron() async {
         guard !Task.isCancelled, !localModelsInUse else { return }
-        await NemotronEngine.shared.unloadIfIdle()
+        let settings = SettingsStore.shared
+        let keepStream = settings.keepModelLoaded && settings.dictationEngine == "nemotron"
+        await NemotronEngine.shared.unloadIfIdle(keepingStreamFor: keepStream ? nemotronLanguage : nil)
     }
 
     /// When the user opts out of keeping the model resident, drop it after

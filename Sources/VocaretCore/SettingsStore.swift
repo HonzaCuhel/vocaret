@@ -1,5 +1,14 @@
 import Foundation
 
+/// One explicit menu choice represents both persisted routes. Older offline
+/// overrides must never enable cloud dictation on upgrade.
+enum SpeechSelection: String {
+    case nemotron, parakeet, soniox, localWithSonioxMeetings
+
+    var dictationEngine: String { self == .localWithSonioxMeetings ? "nemotron" : rawValue }
+    var meetingEngine: String { self == .localWithSonioxMeetings ? "soniox" : rawValue }
+}
+
 /// UserDefaults-backed app configuration. All keys have working defaults so the
 /// app runs with zero configuration; the menu and `defaults write` can override.
 public final class SettingsStore: @unchecked Sendable {
@@ -21,6 +30,7 @@ public final class SettingsStore: @unchecked Sendable {
         static let cleanMeetings = "cleanMeetings"
         static let keepRecordings = "keepRecordings"
         static let keepDictationHistory = "keepDictationHistory"
+        static let liveInsertion = "liveInsertion"
         static let pushToTalk = "pushToTalk"
         static let meetingConsentAcknowledged = "meetingConsentAcknowledged"
         static let showHUD = "showHUD"
@@ -142,6 +152,11 @@ public final class SettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.keepDictationHistory) }
     }
 
+    var liveInsertion: Bool {
+        get { defaults.bool(forKey: Key.liveInsertion) }
+        set { defaults.set(newValue, forKey: Key.liveInsertion) }
+    }
+
     /// Hold-to-talk: holding the dictation hotkey records, releasing it
     /// transcribes and inserts immediately. A quick tap still toggles, so both
     /// styles work without a mode switch.
@@ -176,10 +191,22 @@ public final class SettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.offlineDictation) }
     }
 
-    var dictationEngine: String {
-        let engine = asrEngine
-        return offlineDictation && engine == "soniox" ? "nemotron" : engine
+    var speechSelection: SpeechSelection {
+        get {
+            let engine = asrEngine
+            if engine == "soniox", offlineDictation { return .localWithSonioxMeetings }
+            return SpeechSelection(rawValue: engine) ?? .nemotron
+        }
+        set {
+            // When leaving split mode for local-only, change the engine
+            // before clearing the offline flag. Never transiently opt in.
+            if newValue == .localWithSonioxMeetings { offlineDictation = true }
+            asrEngine = newValue.meetingEngine
+            if newValue != .localWithSonioxMeetings { offlineDictation = false }
+        }
     }
+
+    var dictationEngine: String { speechSelection.dictationEngine }
 
     /// Soniox processing region. EU is the privacy-preserving default for this
     /// Czech-first app; invalid externally-written values also resolve to EU.

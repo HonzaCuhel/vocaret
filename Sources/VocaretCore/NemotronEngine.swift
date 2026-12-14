@@ -13,7 +13,9 @@ actor NemotronEngine {
     private var offlineGeneration = 0
     private var streamingManager: StreamingUnifiedAsrManager?
     private var streamingLanguage: NemotronUnifiedLanguage?
-    private var streamingLoadTask: Task<StreamingUnifiedAsrManager, Error>?
+    typealias StreamLoader = @Sendable (NemotronUnifiedLanguage, Bool) async throws -> StreamingUnifiedAsrManager
+    private let loadStream: StreamLoader
+    private var streamingLoad: (task: Task<StreamingUnifiedAsrManager, Error>, cachedOnly: Bool)?
     private var streamingGeneration = 0
     private var streamingInUse = false
     private var offlineUsers = 0
@@ -72,7 +74,28 @@ actor NemotronEngine {
         streamingManager != nil && streamingLanguage == language
     }
 
-    func prepareStreaming(language: NemotronUnifiedLanguage) async -> Bool {
+    init(loadStream: @escaping StreamLoader = { try await NemotronEngine.loadStreamingModel($0, cachedOnly: $1) }) {
+        self.loadStream = loadStream
+    }
+
+    private static func loadStreamingModel(_ language: NemotronUnifiedLanguage,
+                                           cachedOnly: Bool) async throws -> StreamingUnifiedAsrManager {
+        let config = UnifiedConfig(chunkFrames: 2, rightFrames: 5, family: .nemotronMultilingual(language))
+        let model = StreamingUnifiedAsrManager(config: config)
+        let base = SettingsStore.shared.modelsDir.appendingPathComponent(Self.streamingCache)
+        let started = ContinuousClock.now
+        if cachedOnly {
+            try await model.loadModels(from: base.appendingPathComponent(Self.modelDirectory))
+        } else {
+            // FluidAudio can repair this cache without evicting our offline encoder.
+            try await model.loadModels(to: base)
+        }
+        try Task.checkCancellation()
+        Log.info("Nemotron streaming ready in \(started.duration(to: .now))")
+        return model
+    }
+
+    func prepareStreaming(language: NemotronUnifiedLanguage, cachedOnly: Bool = false) async -> Bool {
         if streamingIsReady(language: language) { return true }
         if streamingLanguage != language {
             unloadStreaming()
@@ -80,20 +103,13 @@ actor NemotronEngine {
         }
 
         let task: Task<StreamingUnifiedAsrManager, Error>
-        if let loading = streamingLoadTask {
-            task = loading
+        let joinedPreload = streamingLoad?.cachedOnly == true && !cachedOnly
+        if let loading = streamingLoad {
+            task = loading.task
         } else {
             streamingGeneration &+= 1
-            task = Task {
-                let config = UnifiedConfig(chunkFrames: 2, rightFrames: 5, family: .nemotronMultilingual(language))
-                let model = StreamingUnifiedAsrManager(config: config)
-                // FluidAudio can repair this cache without evicting our offline encoder.
-                let base = SettingsStore.shared.modelsDir.appendingPathComponent(Self.streamingCache)
-                try await model.loadModels(to: base)
-                try Task.checkCancellation()
-                return model
-            }
-            streamingLoadTask = task
+            task = Task { try await loadStream(language, cachedOnly) }
+            streamingLoad = (task, cachedOnly)
         }
 
         let owner = streamingGeneration
@@ -103,9 +119,15 @@ actor NemotronEngine {
             streamingManager = loaded
         } catch {
             guard owner == streamingGeneration, !task.isCancelled else { return false }
+            // An explicit dictation that joined a failed cache-only load
+            // still gets the normal download/repair attempt, exactly once.
+            if joinedPreload, !Task.isCancelled {
+                streamingLoad = nil
+                return await prepareStreaming(language: language)
+            }
             Log.warn("Nemotron streaming unavailable: \(error.localizedDescription)")
         }
-        streamingLoadTask = nil
+        streamingLoad = nil
         return streamingIsReady(language: language)
     }
 
@@ -115,13 +137,27 @@ actor NemotronEngine {
         partial: @Sendable (String) async -> Void
     ) async throws -> String? {
         guard streamingLanguage == language, let streamingManager, !streamingInUse else { return nil }
+        streamingInUse = true
+        defer { streamingInUse = false }
+        do {
+            let text = try await consume(buffer, language: language, using: streamingManager, partial: partial)
+            // Keep weights warm, but discard audio, tokens and decoder state between uses.
+            try await streamingManager.reset()
+            return text
+        } catch {
+            try? await streamingManager.reset()
+            throw error
+        }
+    }
+
+    private func consume(
+        _ buffer: LiveAudioChunkBuffer, language: NemotronUnifiedLanguage,
+        using streamingManager: StreamingUnifiedAsrManager, partial: @Sendable (String) async -> Void
+    ) async throws -> String? {
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: MicRecorder.transcriptionSampleRate,
                                          channels: 1, interleaved: false),
               let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(LiveAudioChunkBuffer.packetSamples))
         else { return nil }
-        streamingInUse = true
-        defer { streamingInUse = false }
-        try await streamingManager.reset()
 
         // RMS is measured on complete packets, so allow one packet at the edge of a pause.
         let pauseSamples = Int(UtteranceChunker().mergeGapSeconds * MicRecorder.transcriptionSampleRate)
@@ -190,10 +226,12 @@ actor NemotronEngine {
                 try await streamingManager.processBufferedAudio()
                 let tokens = await streamingManager.consumeTokenTimings()
                 lastTokenTime = Self.lastWordTokenTime(in: tokens) ?? lastTokenTime
-                tail = await streamingManager.getPartialTranscript()
                 gaps.removeAll { $0.isCovered(by: lastTokenTime) }
                 let candidate = gaps.first { $0.isMature && $0.hasSustainedSpeech }
                 gaps.removeAll(where: \.isMature)
+                // No change to the transcript on packets without a token or a replay.
+                if tokens.isEmpty, candidate == nil { continue }
+                tail = await streamingManager.getPartialTranscript()
                 if let candidate {
                     // The recognizer can stay silent across a rapid change
                     // of language. Start at the observed pause and replay
@@ -269,15 +307,15 @@ actor NemotronEngine {
         return committed + " " + tail
     }
 
-    func unloadIfIdle() {
+    func unloadIfIdle(keepingStreamFor language: NemotronUnifiedLanguage?) {
         guard !Task.isCancelled, !streamingInUse, offlineUsers == 0,
-              streamingLoadTask == nil, loadTask == nil, streamingManager != nil || manager != nil else { return }
-        unload()
-        Log.info("Nemotron models released after inactivity")
+              streamingLoad == nil, loadTask == nil, streamingManager != nil || manager != nil else { return }
+        if manager != nil { unloadOffline() }
+        if streamingLanguage != language { unloadStreaming() }
     }
 
     func unloadStreamingIfIdle() {
-        guard !streamingInUse, streamingLoadTask == nil else { return }
+        guard !streamingInUse, streamingLoad?.cachedOnly != false else { return }
         unloadStreaming()
     }
 
@@ -288,8 +326,8 @@ actor NemotronEngine {
 
     func unloadStreaming() {
         streamingGeneration &+= 1
-        streamingLoadTask?.cancel()
-        streamingLoadTask = nil
+        streamingLoad?.task.cancel()
+        streamingLoad = nil
         streamingManager = nil
         streamingLanguage = nil
     }

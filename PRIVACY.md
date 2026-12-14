@@ -10,7 +10,7 @@ the Mac. Speech recognition uses Core ML. Normal dictation makes no additional A
 formatting request. Optional local meeting notes use `llama-server` on `127.0.0.1`.
 
 With **Soniox selected**, Vocaret opens an authenticated WebSocket to the chosen Soniox EU or
-US endpoint while cloud dictation is active. **Use local Nemotron for live dictation**
+US endpoint while cloud dictation is active. **Nemotron · Soniox for meetings**
 keeps dictation audio on the Mac while Soniox remains selected for meetings. The API key must belong to a project in
 that same region; Soniox notes that regional access may require contacting its
 support. Vocaret sends 16 kHz microphone audio plus
@@ -39,11 +39,24 @@ When a Soniox key is connected, Settings also calls the selected region's
 cost (including both v5 and v6 after an upgrade), request count, and processed audio duration. That request sends the API
 key for authentication but no recording or transcript.
 
-Normal dictation inserts the finalized speech transcript immediately after local
+By default Vocaret inserts the finalized speech transcript immediately after local
 personal-spelling corrections. It does not send the text to OpenAI or start a
 local cleanup model, even if an older installation had AI dictation cleanup
 enabled. History, Copy Last and insertion share that same final result. Optional
 meeting notes can still use GPT-5 nano as described below.
+
+**Type while speaking** is optional and off by default. When enabled, supported
+editors receive draft text during recording and can save or sync those edits
+before you stop, even if you later cancel. Vocaret checks the original field,
+selection and inserted text on this Mac before updating the draft. It uses
+Accessibility or targeted Unicode input for live edits. It skips live edits for
+selected text and recognized password fields. If the target changes, a draft
+may remain in the original editor. The final text is available through Copy Last.
+
+Normal paste may use the clipboard. Vocaret restores the previous contents
+after a confirmed paste unless the clipboard has changed. An unconfirmed
+paste may leave the transcript on the clipboard. Local performance logs include
+timings for recognition, corrections and delivery without the dictated text.
 
 Review the [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
 before opting in.
@@ -71,6 +84,10 @@ server.
    (~2.4 GB) from Hugging Face and installs `llama.cpp` via Homebrew.
 
 Models are cached in `~/Library/Application Support/Vocaret/Models/`.
+With local Nemotron dictation and model retention enabled, Vocaret prepares the
+cached streaming model at launch and keeps it ready between uses. The background
+load reads local files only. The stream resets after dictation to clear its audio
+and transcript buffers. Switching to Soniox Live releases the idle stream.
 Local dictation and meeting notes work offline after the applicable downloads.
 Soniox and GPT-5 nano require networking and their own paid API access.
 
