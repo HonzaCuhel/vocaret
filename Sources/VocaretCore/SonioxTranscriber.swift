@@ -84,7 +84,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     private var processedAudioMS: Int?
     private var sentSamples = 0
     private var finalAudioMS = 0
-    private var requestedEndOfStream = false
+    private var requestedFinalization = false
     private(set) var receivedEndOfStream = false
     private var lastPublishedDiarization: [SonioxDiarizedSegment] = []
     private var receiveTask: Task<Void, Never>?
@@ -227,7 +227,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
     /// Soniox separately reports how much audio it has committed. An absent
     /// terminal frame must never make us paste a partial or truncate the tail.
     private var coveredTranscript: String? {
-        guard requestedEndOfStream, sentSamples > 0 else { return nil }
+        guard requestedFinalization, sentSamples > 0 else { return nil }
         // Round up: a fractional millisecond of outgoing audio is still audio.
         let samplesPerMillisecond = SonioxConfiguration.sampleRate / 1_000
         let requiredMilliseconds = (sentSamples - 1) / samplesPerMillisecond + 1
@@ -276,8 +276,8 @@ actor SonioxTranscriber: LiveTranscriptionSession {
         }
 
         do {
+            requestedFinalization = true
             if endStreamOnFinish {
-                requestedEndOfStream = true
                 try await writer.send(.text(""))
             } else {
                 let silenceBytes = SonioxConfiguration.sampleRate / 5 * configuration.audioFormat.bytesPerSample
@@ -345,7 +345,7 @@ actor SonioxTranscriber: LiveTranscriptionSession {
             let update = accumulator.consume(response, renderText: diarizationPublishInterval == .zero || state == .finishing)
             // Acknowledgments only complete a stream after our own stop.
             // Capture this before callbacks, which can reenter the actor.
-            let acknowledged = endStreamOnFinish ? response.finished : update.didFinalize
+            let acknowledged = endStreamOnFinish ? response.finished : update.didFinalize && requestedFinalization
             let shouldComplete = acknowledged && state == .finishing
             if configuration.enableSpeakerDiarization {
                 diarization.consume(response)

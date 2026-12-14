@@ -238,7 +238,7 @@ struct SonioxTranscriptAccumulator: Sendable {
         for token in response.tokens {
             switch token.text {
             case "<fin>":
-                didFinalize = true
+                if token.isFinal { didFinalize = true }
             case "<end>":
                 continue
             default:

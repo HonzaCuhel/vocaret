@@ -18,6 +18,12 @@ final class SettingsStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testLiveInsertionRequiresAnExplicitChoiceAndPersists() {
+        XCTAssertFalse(store.liveInsertion)
+        store.liveInsertion = true
+        XCTAssertTrue(SettingsStore(defaults: suiteDefaults).liveInsertion)
+    }
+
     func testDefaults() {
         XCTAssertEqual(store.language, "auto")
         XCTAssertEqual(store.autoLanguages, [])

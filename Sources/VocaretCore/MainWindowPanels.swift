@@ -255,6 +255,10 @@ struct SettingsView: View {
             ShortcutSettingsRow(target: .dictation)
             Toggle(L("Hold to talk"), isOn: $settings.pushToTalk)
                 .help(L("Hold to talk (release inserts); a quick tap toggles"))
+            Toggle(L("Type while speaking"), isOn: $settings.liveInsertion)
+            Text(L("Supported editors see draft words as you speak. Moving the cursor stops live typing. Other editors receive the finished text."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         Section(L("Transcription")) {
             Picker(L("Speech engine"), selection: $settings.speechSelection) {
@@ -748,6 +752,7 @@ struct SettingsSnapshot: Equatable {
     var dictationLanguage = SettingsStore.shared.dictationLanguage
     var savedDictationAutoLanguages = SettingsStore.shared.savedDictationAutoLanguages
     var savedMeetingAutoLanguages = SettingsStore.shared.savedAutoLanguages
+    var liveInsertion = SettingsStore.shared.liveInsertion
     var pushToTalk = SettingsStore.shared.pushToTalk
     var showHUD = SettingsStore.shared.showHUD
     var pauseMedia = SettingsStore.shared.pauseMediaWhileRecording
@@ -787,6 +792,7 @@ struct SettingsSnapshot: Equatable {
             Task { await Transcriber.shared.preloadForDictation() }
         }
         if sonioxRegion != old.sonioxRegion { s.sonioxRegion = sonioxRegion }
+        if liveInsertion != old.liveInsertion { s.liveInsertion = liveInsertion }
         if pushToTalk != old.pushToTalk { s.pushToTalk = pushToTalk }
         if showHUD != old.showHUD {
             s.showHUD = showHUD

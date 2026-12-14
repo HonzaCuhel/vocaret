@@ -61,6 +61,8 @@ public final class DictationController {
 
     public var transcriptDestination: (() -> ((String) -> Void)?)?
     private var recordingDestination: ((String) -> Void)?
+    private var draftCleanup: Task<Void, Never>?
+    private var liveInsertion: LiveTextInsertion?
     private var recordingTarget: Task<TextInsertionTarget?, Never>?
     public var onStateChange: ((State) -> Void)?
 
@@ -175,6 +177,8 @@ public final class DictationController {
     }
 
     public func cancel() {
+        if let cleanup = liveInsertion?.cancel() { draftCleanup = cleanup }
+        liveInsertion = nil
         recordingTarget?.cancel()
         recordingTarget = nil
         if isStarting {
@@ -241,11 +245,21 @@ public final class DictationController {
     private func start() {
         recordingDestination = transcriptDestination?()
         recordingTarget?.cancel()
-        recordingTarget = recordingDestination == nil ? TextInserter.captureTargetWhenReady() : nil
+        liveInsertion = nil
+        recordingTarget = recordingDestination == nil ? TextInserter.captureTargetWhenReady(after: draftCleanup) : nil
+        draftCleanup = nil
         recordingNotice = nil
         isStarting = true
         startupGeneration &+= 1
         let owner = startupGeneration
+        if SettingsStore.shared.liveInsertion, let recordingTarget {
+            Task { [weak self] in
+                guard let target = await recordingTarget.value, let self,
+                      self.startupGeneration == owner, self.isStarting || self.state == .recording,
+                      let field = TextInserter.liveField(for: target) else { return }
+                self.liveInsertion = LiveTextInsertion(field: field)
+            }
+        }
         HUD.shared.beginDictation(status: L("Preparing microphone…"), hint: L("Esc cancels"))
         registerCancelHotkey()
         startupTask = Task { @MainActor in
@@ -256,6 +270,7 @@ public final class DictationController {
                     if state == .idle {
                         recordingTarget?.cancel()
                         recordingTarget = nil
+                        liveInsertion = nil
                         CaptureState.isActive = false
                         unregisterCancelHotkey()
                     }
@@ -417,7 +432,7 @@ public final class DictationController {
                 let backupReady = await Transcriber.shared.cloudFallbackIsReady()
                 session = SonioxTranscriber(configuration: configuration, transport: NetworkSonioxTransport(),
                     startTimeout: .seconds(5), audioSendTimeout: backupReady ? .seconds(2) : .seconds(10),
-                    endStreamOnFinish: true, finalizationTimeout: backupReady ? .milliseconds(900) : .seconds(5))
+                    endStreamOnFinish: false, finalizationTimeout: backupReady ? .milliseconds(900) : .seconds(5))
             }
             return try await withTaskCancellationHandler {
                 do {
@@ -435,6 +450,7 @@ public final class DictationController {
                             }
                             self.cloudPartialAt = .now
                             self.publishCaption(partial, source: "Soniox")
+                            self.liveInsertion?.preview(partial)
                         }
                     }
                     Log.info("Soniox dictation connection ready in \(connectionStart.duration(to: .now))")
@@ -493,6 +509,7 @@ public final class DictationController {
                         HUD.shared.update(L("Local transcription"))
                     }
                     self.publishCaption(partial, source: "Nemotron streaming")
+                    self.liveInsertion?.preview(partial)
                 }
             }
             let text: String?
@@ -657,6 +674,8 @@ public final class DictationController {
     }
 
     private func finish(trigger: StopTrigger) {
+        let insertion = liveInsertion
+        insertion?.stopPreviews()
         let destination = recordingDestination
         let target = recordingTarget
         recordingTarget = nil
@@ -694,6 +713,10 @@ public final class DictationController {
             hint: L("Esc cancels")
         )
         startTranscriptionJob(recovery: recovery) { [self] thisJobGeneration in
+            defer {
+                if let cleanup = insertion?.cancel() { draftCleanup = cleanup }
+                if liveInsertion === insertion { liveInsertion = nil }
+            }
             do {
                 let hasLocalSpeech = recovery != nil
                     ? activity.peakEnergy > UtteranceChunker().absoluteThreshold
@@ -804,6 +827,7 @@ public final class DictationController {
                     HUD.shared.flash("Nothing recognized")
                     return
                 }
+                let recognizedAt = ContinuousClock.now
                 let finalized = try await DictationFinalizer.finalize(
                     rawText: text,
                     recordingSeconds: recordingSeconds,
@@ -815,6 +839,7 @@ public final class DictationController {
                         TranscriptCorrector.apply($0, vocabulary: vocabulary(), language: transcriptLanguage)
                     }
                 )
+                let correctedAt = ContinuousClock.now
                 let outcome = try await DictationFinalizer.deliver(
                     finalized,
                     history: .shared,
@@ -824,11 +849,13 @@ public final class DictationController {
                             destination($0)
                             return nil
                         }
+                        if let result = await insertion?.finish($0) { return result }
                         return await TextInserter.insert($0, into: target?.value)
                     }
                 )
                 try Task.checkCancellation()
                 Log.info("Dictation delivered in \(stoppedAt.duration(to: .now)) after stop")
+                Log.info("Dictation stages recognition=\(stoppedAt.duration(to: recognizedAt)) correction=\(recognizedAt.duration(to: correctedAt)) delivery=\(correctedAt.duration(to: .now))")
                 switch outcome {
                 case .noAccessibility:
                     HUD.shared.flash(L("Accessibility required · Copied to clipboard"), seconds: 4)
