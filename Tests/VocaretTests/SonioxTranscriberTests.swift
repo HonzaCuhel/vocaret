@@ -156,6 +156,27 @@ final class SonioxTranscriberTests: XCTestCase {
         }
     }
 
+    func testManualFinishRecoversOnlyFullyCoveredAudioWhenFinIsMissing() async throws {
+        for milliseconds in [99, 100] {
+            let frame = Data("""
+            {"tokens":[{"text":"Konec.","is_final":true}],"final_audio_proc_ms":\(milliseconds)}
+            """.utf8)
+            let transport = FakeSonioxTransport(afterFinalize: [frame])
+            let subject = SonioxTranscriber(configuration: configuration, transport: transport,
+                                            finalizationTimeout: .milliseconds(80))
+            try await subject.start(onPartial: { _ in })
+            try await subject.append([Float](repeating: 0.1, count: 1_600))
+            do {
+                let text = try await subject.finish()
+                XCTAssertEqual(milliseconds, 100)
+                XCTAssertEqual(text, "Konec.")
+            } catch {
+                XCTAssertEqual(milliseconds, 99)
+                XCTAssertEqual(error as? SonioxTranscriberError, .finalizationTimedOut)
+            }
+        }
+    }
+
     func testFinishSendsSilenceThenFinalizeAndWaitsForFin() async throws {
         let transport = FakeSonioxTransport(afterFinalize: [
             response(tokens: [("Ahoj", true)]),

@@ -39,6 +39,7 @@ Change the shortcuts in **Settings → Dictation** or **Meetings**. Changes appl
 ![Vocaret’s floating recorder showing a Czech live caption, with Cancel and Stop controls](assets/floating-recorder.png)
 
 - **Dictation.** The floating bar shows live words and microphone activity. Allow **Microphone** to record and **Accessibility** to insert text. Without Accessibility, copy the result from the clipboard.
+- **Type while speaking.** Enable this in Settings → Dictation to see draft words at the cursor with Soniox Live or streaming Nemotron. Start with a caret in an editable field. Moving the caret or changing fields interrupts live typing. Use **Copy Last** for the final text if Vocaret cannot confirm an edit. Esc removes a draft only while its original field, text and caret still match. Fields without live editing support use normal insertion on release.
 - **Meetings.** Allow **System Audio Recording** to capture the call alongside your microphone. Local transcripts distinguish **Me** and **Them**. Soniox can label individual speakers within a track. Tell everyone before recording and use headphones to reduce echo.
 - **Notes and playback.** Choose local Qwen or GPT-5 nano for optional meeting notes. Vocaret can pause Spotify, Music, or supported browser playback while you record. Browser automation permissions are only needed for that option.
 - **Meetings in Codex.** The optional [read-only MCP server](docs/meetings-mcp.md) can list, search, and read saved meeting notes and transcripts.

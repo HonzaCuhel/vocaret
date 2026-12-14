@@ -31,6 +31,8 @@ struct TextInsertionTarget: @unchecked Sendable {
     let pid: pid_t
     let element: AXUIElement?
     let appName: String
+    var selection: NSRange?
+    var characterCount: Int?
 
     func stillMatches(_ current: TextInsertionTarget) -> Bool {
         guard pid == current.pid, let element, let currentElement = current.element else { return false }
@@ -51,15 +53,21 @@ public enum TextInserter {
         return await insert(text, into: target)
     }
 
-    static func captureTargetWhenReady() -> Task<TextInsertionTarget?, Never> {
+    static func captureTargetWhenReady(after cleanup: Task<Void, Never>? = nil) -> Task<TextInsertionTarget?, Never> {
         let inputAtStart = focusInputCounts()
-        let initial = captureTarget()
+        let initial = captureTarget(anchored: true)
         return Task {
-            guard let initial, initial.element == nil,
-                  Permissions.accessibilityGranted(promptIfNeeded: false) else { return initial }
+            guard let initial, Permissions.accessibilityGranted(promptIfNeeded: false) else { return initial }
+            if let cleanup {
+                await cleanup.value
+                guard !Task.isCancelled, focusInputCounts() == inputAtStart,
+                      let current = captureTarget(anchored: true), initial.stillMatches(current) else { return nil }
+                return current
+            }
+            guard initial.element == nil else { return initial }
             var resolved: TextInsertionTarget?
             _ = await waitUntil(timeout: .milliseconds(600)) {
-                guard focusInputCounts() == inputAtStart, let candidate = captureTarget(),
+                guard focusInputCounts() == inputAtStart, let candidate = captureTarget(anchored: true),
                       candidate.pid == initial.pid else { return true }
                 guard candidate.element != nil else { return false }
                 resolved = candidate
@@ -75,13 +83,18 @@ public enum TextInserter {
         }
     }
 
-    static func captureTarget() -> TextInsertionTarget? {
+    static func captureTarget(anchored: Bool = false) -> TextInsertionTarget? {
         guard let frontmost = NSWorkspace.shared.frontmostApplication else { return nil }
         let pid = frontmost.processIdentifier
         var element: AXUIElement?
         if Permissions.accessibilityGranted(promptIfNeeded: false) {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.12)
+            if anchored, usesChromium(pid) {
+                for key in ["AXManualAccessibility", "AXEnhancedUserInterface"] where settable(key, on: app) {
+                    if AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue) == .success { break }
+                }
+            }
             // Reading the application role lets Chromium initialize its
             // basic web accessibility tree before asking for focused content.
             var role: CFTypeRef?
@@ -94,7 +107,12 @@ public enum TextInserter {
             }
             if let element { AXUIElementSetMessagingTimeout(element, 0.12) }
         }
-        return TextInsertionTarget(pid: pid, element: element, appName: frontmost.localizedName ?? "another app")
+        var target = TextInsertionTarget(pid: pid, element: element, appName: frontmost.localizedName ?? "another app")
+        if anchored, let element, !isProtected(element) {
+            target.selection = selectedRange(in: element).map { NSRange(location: $0.location, length: $0.length) }
+            target.characterCount = attribute(element, kAXNumberOfCharactersAttribute) as? Int
+        }
+        return target
     }
 
     @discardableResult
@@ -107,15 +125,21 @@ public enum TextInserter {
         }
 
         let current = captureTarget()
+        if let field = target?.element, isProtected(field) { return .pasteUnconfirmed }
         guard let target, let current, target.stillMatches(current) else {
             return copyAfterFocusChange(text, current: current)
+        }
+
+        if let element = current.element {
+            guard !isProtected(element) else { return .pasteUnconfirmed }
+            guard anchorMatches(target, element) else { return copyAfterFocusChange(text, current: current) }
         }
 
         // 1. Direct AX insertion avoids touching the clipboard. Some web
         // editors acknowledge AX writes before applying them, or ignore them.
         if let element = current.element {
             let selection = selectedRange(in: element)
-            if insertViaAccessibility(text, in: element) {
+            if !usesChromium(target.pid), insertViaAccessibility(text, in: element) {
                 let inserted: Bool
                 if let selection {
                     inserted = await waitUntil(timeout: .milliseconds(180)) {
@@ -129,11 +153,9 @@ public enum TextInserter {
                     Log.info("Inserted via Accessibility API")
                     return .insertedViaAccessibility
                 }
-                let after = selectedRange(in: element)
-                if after?.location != selection?.location || after?.length != selection?.length {
-                    copyToClipboard(text)
-                    return .pasteUnconfirmed
-                }
+                // A successful write can be applied late. Retrying with
+                // Cmd-V could duplicate the entire dictation.
+                return .pasteUnconfirmed
             }
         }
 
@@ -154,41 +176,40 @@ public enum TextInserter {
 
         // 2. Fallback: clipboard + ⌘V (Electron, Chrome, terminals…).
         let pasteboard = NSPasteboard.general
+        let previousGeneration = pasteboard.changeCount
         let saved = snapshot(of: pasteboard)
         let currentAfterSnapshot = captureTarget()
         guard let currentAfterSnapshot, target.stillMatches(currentAfterSnapshot),
-              let field = currentAfterSnapshot.element else {
+              let field = currentAfterSnapshot.element, !isProtected(field),
+              anchorMatches(target, field) else {
             return copyAfterFocusChange(text, current: currentAfterSnapshot)
         }
         let selection = selectedRange(in: field)
+        guard !Task.isCancelled, previousGeneration == pasteboard.changeCount else { return .pasteUnconfirmed }
         let item = NSPasteboardItem()
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         item.setString(text, forType: .string)
         pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else {
-            copyToClipboard(text)
+            restore(saved, to: pasteboard)
             return .pasteUnconfirmed
         }
         let generation = pasteboard.changeCount
-        let didPaste: Bool
-        if postCmdV(to: target.pid), let selection {
-            didPaste = await waitUntil(timeout: .milliseconds(800)) {
-                pasteMatches(text, startingAt: selection.location, in: field)
-            }
-        } else {
-            didPaste = false
+        guard let focused = captureTarget(), target.stillMatches(focused), anchorMatches(target, field),
+              pasteboard.changeCount == generation, postCmdV(to: target.pid) else {
+            if pasteboard.changeCount == generation { restore(saved, to: pasteboard) }
+            return .pasteUnconfirmed
         }
-        guard didPaste else {
-            if pasteboard.changeCount == generation { copyToClipboard(text) }
+        // Once Cmd-V is in flight, a slow editor might still read the payload.
+        // Restore only after confirmation, never on timeout or cancellation.
+        guard let selection, await waitUntil(timeout: .milliseconds(800), {
+            pasteMatches(text, startingAt: selection.location, in: field)
+        }) else {
             Log.warn("Dictation paste unconfirmed; kept the transcript available")
             return Task.isCancelled ? .cancelled : .pasteUnconfirmed
         }
-        // Keep the payload available briefly for readers requesting multiple
-        // types. A newer user copy always wins over clipboard restoration.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            guard pasteboard.changeCount == generation else { return }
-            restore(saved, to: pasteboard)
-        }
+        // The editor has consumed the text. A newer copy always wins.
+        if pasteboard.changeCount == generation { restore(saved, to: pasteboard) }
         Log.info("Dictation pasted into the original text field")
         return .pastedViaClipboard
     }
@@ -216,15 +237,21 @@ public enum TextInserter {
         let length = text.utf16.count
         guard let current = selectedRange(in: element), current.length == 0,
               current.location >= start, current.location - start == length else { return false }
+        return textMatches(text, startingAt: start, in: element)
+    }
+
+    private static func textMatches(_ text: String, startingAt start: Int, in element: AXUIElement) -> Bool {
+        let length = text.utf16.count
+        guard length > 0 else { return true }
         var range = CFRange(location: start, length: length)
         guard let parameter = AXValueCreate(.cfRange, &range) else { return false }
         var value: CFTypeRef?
         if AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString,
             parameter, &value) == .success {
-            return (value as? String) == text
+            if (value as? String)?.utf16.elementsEqual(text.utf16) == true { return true }
         }
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success,
-              let fieldText = value as? NSString, current.location <= fieldText.length else { return false }
+              let fieldText = value as? NSString, start <= fieldText.length - length else { return false }
         return fieldText.substring(with: NSRange(location: start, length: length)) == text
     }
 
@@ -317,5 +344,119 @@ public enum TextInserter {
             return item
         }
         pasteboard.writeObjects(items)
+    }
+}
+
+extension TextInserter {
+    private static func attribute(_ field: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func settable(_ name: String, on element: AXUIElement) -> Bool {
+        var writable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(element, name as CFString, &writable) == .success && writable.boolValue
+    }
+
+    private static func isProtected(_ field: AXUIElement) -> Bool {
+        attribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
+            || attribute(field, "AXProtectedContent") as? Bool == true
+    }
+
+    private static func anchorMatches(_ target: TextInsertionTarget, _ element: AXUIElement) -> Bool {
+        if let range = target.selection {
+            guard let current = selectedRange(in: element),
+                  current.location == range.location, current.length == range.length else { return false }
+        }
+        if let count = target.characterCount {
+            return attribute(element, kAXNumberOfCharactersAttribute) as? Int == count
+        }
+        return true
+    }
+
+    private static func usesChromium(_ pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        let id = app.bundleIdentifier ?? ""
+        if ["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac", "org.chromium.Chromium",
+            "company.thebrowser.Browser"].contains(id) { return true }
+        guard let url = app.bundleURL else { return false }
+        let framework = id == "com.openai.codex" ? "Codex Framework" : "Electron Framework"
+        return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Frameworks/\(framework).framework").path)
+    }
+
+    static func liveField(for target: TextInsertionTarget) -> (any LiveTextField)? {
+        guard let field = target.element, let range = target.selection, range.length == 0,
+              let count = target.characterCount, range.location <= count,
+              let role = attribute(field, kAXRoleAttribute) as? String,
+              role == kAXTextAreaRole || role == kAXTextFieldRole,
+              !isProtected(field), settable(kAXSelectedTextRangeAttribute, on: field),
+              settable(kAXSelectedTextAttribute, on: field) else { return nil }
+        return Editor(target: target, field: field, start: range.location, originalCount: count,
+                      chromium: usesChromium(target.pid))
+    }
+
+    private struct Editor: LiveTextField {
+        let target: TextInsertionTarget
+        let field: AXUIElement
+        let start: Int
+        let originalCount: Int
+        let chromium: Bool
+
+        private func focused() -> Bool {
+            guard let current = captureTarget(), target.stillMatches(current) else { return false }
+            return !isProtected(field)
+        }
+
+        private func owns(_ text: String) -> Bool {
+            focused() && attribute(field, kAXNumberOfCharactersAttribute) as? Int == originalCount + text.utf16.count
+                && pasteMatches(text, startingAt: start, in: field)
+        }
+
+        func replace(_ previous: String, with text: String) async -> Bool {
+            guard owns(previous) else { return false }
+            let edit = DictationEdit(start: start, previous: previous, text: text)
+            if edit.range.length == 0, edit.replacement.isEmpty { return true }
+            if chromium, edit.replacement.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) {
+                return false
+            }
+            if edit.range.length > 0 {
+                var range = CFRange(location: edit.range.location, length: edit.range.length)
+                guard let value = AXValueCreate(.cfRange, &range),
+                      AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success,
+                      await waitUntil(timeout: .milliseconds(150), {
+                          guard let current = selectedRange(in: field) else { return false }
+                          return current.location == range.location && current.length == range.length
+                      }),
+                      focused(), attribute(field, kAXNumberOfCharactersAttribute) as? Int == originalCount + previous.utf16.count,
+                      textMatches(previous, startingAt: start, in: field) else { return false }
+            }
+            guard focused(), let selected = selectedRange(in: field),
+                  selected.location == edit.range.location, selected.length == edit.range.length else { return false }
+            if chromium {
+                // Chromium can acknowledge an AXSelectedText write without
+                // applying it. Send the entire edit as one Unicode event so
+                // an input handler moving focus cannot split it across fields.
+                guard sendUnicode(edit.replacement, to: target.pid) else { return false }
+            } else {
+                guard insertViaAccessibility(edit.replacement, in: field) else { return false }
+            }
+            return await waitUntil(timeout: .milliseconds(240)) { owns(text) }
+        }
+    }
+
+    private static func sendUnicode(_ text: String, to pid: pid_t) -> Bool {
+        let key = text.isEmpty ? CGKeyCode(kVK_Delete) : CGKeyCode(0xFF)
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else { return false }
+        let units = Array(text.utf16)
+        for event in [down, up] {
+            event.flags = []
+            if !units.isEmpty {
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            }
+            event.postToPid(pid)
+        }
+        return true
     }
 }

@@ -30,6 +30,7 @@ public final class SettingsStore: @unchecked Sendable {
         static let cleanMeetings = "cleanMeetings"
         static let keepRecordings = "keepRecordings"
         static let keepDictationHistory = "keepDictationHistory"
+        static let liveInsertion = "liveInsertion"
         static let pushToTalk = "pushToTalk"
         static let meetingConsentAcknowledged = "meetingConsentAcknowledged"
         static let showHUD = "showHUD"
@@ -149,6 +150,11 @@ public final class SettingsStore: @unchecked Sendable {
     public var keepDictationHistory: Bool {
         get { boolValue(Key.keepDictationHistory, default: true) }
         set { defaults.set(newValue, forKey: Key.keepDictationHistory) }
+    }
+
+    var liveInsertion: Bool {
+        get { defaults.bool(forKey: Key.liveInsertion) }
+        set { defaults.set(newValue, forKey: Key.liveInsertion) }
     }
 
     /// Hold-to-talk: holding the dictation hotkey records, releasing it

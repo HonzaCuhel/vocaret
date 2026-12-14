@@ -195,6 +195,8 @@ public enum L10n {
         // Settings
         "Settings categories": "Kategorie nastavení",
         "General": "Obecné", "Privacy": "Soukromí",
+        "Type while speaking": "Psát během diktování",
+        "Supported editors see draft words as you speak. Moving the cursor stops live typing. Other editors receive the finished text.": "V podporovaných editorech se text objevuje už při mluvení. Posunutím kurzoru průběžné psaní zastavíš. Jinam se text vloží až po dokončení.",
         "Hold to talk": "Podržet a mluvit", "Spoken language": "Jazyk řeči",
         "Dictation language": "Jazyk diktování",
         "Nemotron detects automatically when several languages are selected.": "Při výběru více jazyků je Nemotron rozpoznává automaticky.",

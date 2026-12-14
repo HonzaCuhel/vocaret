@@ -53,6 +53,13 @@ final class SonioxProtocolTests: XCTestCase {
         XCTAssertEqual(object["language_hints_strict"] as? Bool, true)
     }
 
+    func testTentativeFinDoesNotCompleteADictation() throws {
+        var subject = SonioxTranscriptAccumulator()
+        let partial = try subject.consume(response(tokens: [("Ahoj", false), ("<fin>", false)]))
+        XCTAssertFalse(partial.didFinalize)
+        XCTAssertNil(subject.fullyCommittedText)
+    }
+
     func testAccumulatorReplacesTentativeSuffixAndStopsAtFin() throws {
         var subject = SonioxTranscriptAccumulator()
 
