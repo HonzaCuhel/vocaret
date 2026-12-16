@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vocaret Meetings settings</title><link rel="stylesheet" href="style.css"></head>
+<body class="settings">
+  <h1>Vocaret Meetings settings</h1>
+  <p>These settings belong to the browser extension and are separate from the Mac app. Keys and meeting text stay in this browser session and are cleared when the browser restarts or the extension reloads. Export meeting notes to keep them.</p>
+  <form id="form">
+    <label>Soniox API key<input id="sonioxKey" type="password" autocomplete="off" spellcheck="false" required></label>
+    <label>Soniox region<select id="region"><option value="us">United States</option><option value="eu">European Union (requires a matching regional key)</option></select></label>
+    <label>Allowed languages<input id="languages" placeholder="Automatic (all supported languages), or cs,en,de" autocomplete="off" spellcheck="false"></label>
+    <p class="muted">Empty means automatic language detection. A list restricts recognition to those languages. Speech stays in the spoken language.</p>
+    <label class="check"><input id="includeMic" type="checkbox"> Include my microphone as a separate source</label>
+    <button id="grantMic" type="button" class="secondary">Grant microphone access</button>
+    <p class="muted">Grant access here before recording with the microphone enabled. Headphones reduce duplicated speech from speakers. Tab Speaker 1 and Microphone Speaker 1 are separate identities.</p>
+    <label class="check"><input id="summaryEnabled" type="checkbox"> Create structured meeting notes with GPT-5 nano after Stop</label>
+    <label>OpenAI API key<input id="openaiKey" type="password" autocomplete="off" spellcheck="false"></label>
+    <p class="muted">Audio goes to Soniox in the selected region. With AI notes enabled, the final transcript also goes directly to OpenAI using GPT-5 nano with storage disabled. API usage is billed to your own accounts. The extension uses no local model and never silently substitutes one.</p>
+    <div class="actions"><button type="submit">Save for this browser session</button><button id="forget" class="secondary" type="button">Forget keys and settings</button></div>
+  </form>
+  <p id="message" role="status" aria-live="polite"></p>
+  <p>To start, return to the meeting tab, click the Vocaret toolbar icon, then <strong>Start this tab</strong>. The recording continues when the popup closes. Reopen it to stop or export. A red REC badge indicates recording.</p>
+  <script type="module" src="settings.js"></script>
+</body></html>
