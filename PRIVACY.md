@@ -43,7 +43,7 @@ By default Vocaret inserts the finalized speech transcript immediately after loc
 personal-spelling corrections. It does not send the text to OpenAI or start a
 local cleanup model, even if an older installation had AI dictation cleanup
 enabled. History, Copy Last and insertion share that same final result. Optional
-meeting notes can still use GPT-5 nano as described below.
+meeting notes can still use GPT-6 Luna as described below.
 
 **Type while speaking** is optional and off by default. When enabled, supported
 editors receive draft text during recording and can save or sync those edits
@@ -89,7 +89,7 @@ cached streaming model at launch and keeps it ready between uses. The background
 load reads local files only. The stream resets after dictation to clear its audio
 and transcript buffers. Switching to Soniox Live releases the idle stream.
 Local dictation and meeting notes work offline after the applicable downloads.
-Soniox and GPT-5 nano require networking and their own paid API access.
+Soniox and GPT-6 Luna require networking and their own paid API access.
 
 ## Live meetings
 
@@ -114,10 +114,10 @@ When a cloud track is recovered locally, its text is retained but individual
 voice attribution is unavailable and the saved document says so. A cloud failure
 does not send the recording to another provider.
 
-Meeting notes use the same AI model selector as dictation. Selecting OpenAI nano
-sends the speaker-labeled transcript, in bounded parts for long meetings, to
-OpenAI's Responses API with `store: false`. Audio is not sent to OpenAI. Partial
-summaries may be sent back to that same provider to produce a final summary.
+Selecting GPT-6 Luna for meeting notes sends the speaker-labeled transcript,
+in bounded parts for long meetings, to OpenAI's Responses API with `store: false`.
+Audio is not sent to OpenAI. Partial summaries may be sent back to that same
+provider to produce a final summary.
 When the selected provider fails, Vocaret preserves the raw transcript and marks
 the summary incomplete; it does not silently switch to local Qwen. Local Qwen is
 used only when selected. Turning off meeting notes skips both providers.

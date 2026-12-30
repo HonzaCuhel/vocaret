@@ -2,13 +2,20 @@ import XCTest
 @testable import VocaretCore
 
 final class MeetingNotesGeneratorTests: XCTestCase {
-    func testCloudSelectionUsesNanoWithoutCallingLocal() async throws {
+    func testLegacyOpenAISelectionUsesLunaWithoutCallingLocal() async throws {
         let transport = MeetingResponsesStub(outputs: [.text("## Summary\n- Schválen rozpočet 30 EUR.")])
         let local = LocalMeetingStub()
         let generator = MeetingNotesGenerator(transport: transport, localCompletion: local.completion)
         let transcript = "**Speaker 2 [00:00:03]:** Rozpočet je 30 EUR."
 
-        let result = await generator.generate(markdownTranscript: transcript, provider: .gpt5Nano, apiKey: "test-key")
+        let name = "VocaretLegacyNotes-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("gpt-5-nano", forKey: "dictationCleanupModel")
+        let options = MeetingProcessingOptions(settings: SettingsStore(defaults: defaults))
+        let result = await generator.generate(
+            markdownTranscript: transcript, provider: options.notesProvider, apiKey: "test-key"
+        )
 
         XCTAssertTrue(result.isComplete)
         XCTAssertEqual(result.completedParts, 1)
@@ -18,7 +25,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         XCTAssertEqual(requests.count, 1)
         let request = try XCTUnwrap(requests.first)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
-        XCTAssertEqual(body["model"] as? String, "gpt-5-nano")
+        XCTAssertEqual(body["model"] as? String, "gpt-6-luna")
         XCTAssertEqual(body["store"] as? Bool, false)
         XCTAssertEqual((body["reasoning"] as? [String: String])?["effort"], "low")
         XCTAssertGreaterThanOrEqual(body["max_output_tokens"] as? Int ?? 0, 4096)
@@ -32,7 +39,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let transport = MeetingResponsesStub(outputs: [])
         let local = LocalMeetingStub()
         let result = await MeetingNotesGenerator(transport: transport, localCompletion: local.completion)
-            .generate(markdownTranscript: "Meeting content", provider: .gpt5Nano, apiKey: "  \n")
+            .generate(markdownTranscript: "Meeting content", provider: .openAI, apiKey: "  \n")
 
         XCTAssertEqual(result.failure, .missingAPIKey)
         XCTAssertNil(result.markdown)
@@ -56,22 +63,25 @@ final class MeetingNotesGeneratorTests: XCTestCase {
     }
 
     func testCloudHTTPFailureIsExplicitAndDoesNotCallLocal() async {
-        let transport = MeetingResponsesStub(outputs: [.httpError(401)])
-        let local = LocalMeetingStub()
-        let result = await MeetingNotesGenerator(transport: transport, localCompletion: local.completion)
-            .generate(markdownTranscript: "Meeting", provider: .gpt5Nano, apiKey: "invalid")
+        for status in [401, 404] {
+            let transport = MeetingResponsesStub(outputs: [.httpError(status)])
+            let local = LocalMeetingStub()
+            let result = await MeetingNotesGenerator(transport: transport, localCompletion: local.completion)
+                .generate(markdownTranscript: "Meeting", provider: .openAI, apiKey: "invalid")
 
-        XCTAssertEqual(result.failure, .unavailable)
-        XCTAssertFalse(result.isComplete)
-        XCTAssertNil(result.markdown)
-        let localCalls = await local.calls
-        XCTAssertEqual(localCalls, 0)
+            XCTAssertEqual(result.failure, .openAIHTTP(status))
+            XCTAssertTrue(result.failure?.localizedDescription.contains("HTTP \(status)") == true)
+            XCTAssertFalse(result.isComplete)
+            XCTAssertNil(result.markdown)
+            let localCalls = await local.calls
+            XCTAssertEqual(localCalls, 0)
+        }
     }
 
     func testIncompleteResponseNeverBecomesCompleteNotes() async {
         let transport = MeetingResponsesStub(outputs: [.incomplete("## Summary\n- Cut off")])
         let result = await MeetingNotesGenerator(transport: transport)
-            .generate(markdownTranscript: "Meeting", provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: "Meeting", provider: .openAI, apiKey: "test")
 
         XCTAssertEqual(result.failure, .incompleteResponse)
         XCTAssertNil(result.markdown)
@@ -81,7 +91,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
     func testEmptyTranscriptMakesNoRequests() async {
         let transport = MeetingResponsesStub(outputs: [])
         let result = await MeetingNotesGenerator(transport: transport)
-            .generate(markdownTranscript: " \n\n ", provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: " \n\n ", provider: .openAI, apiKey: "test")
 
         XCTAssertEqual(result.failure, .emptyTranscript)
         let requests = await transport.requests
@@ -93,7 +103,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
             let transport = MeetingResponsesStub(outputs: [.transportError(code)])
             let local = LocalMeetingStub()
             let result = await MeetingNotesGenerator(transport: transport, localCompletion: local.completion)
-                .generate(markdownTranscript: "Meeting", provider: .gpt5Nano, apiKey: "test")
+                .generate(markdownTranscript: "Meeting", provider: .openAI, apiKey: "test")
 
             XCTAssertEqual(result.failure, expected)
             XCTAssertNil(result.markdown)
@@ -118,7 +128,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
             let transport = SlowMeetingResponsesStub()
             let started = ContinuousClock().now
             let result = await MeetingNotesGenerator(transport: transport, limits: limits)
-                .generate(markdownTranscript: "Meeting", provider: .gpt5Nano, apiKey: "test")
+                .generate(markdownTranscript: "Meeting", provider: .openAI, apiKey: "test")
 
             XCTAssertEqual(result.failure, .timedOut)
             XCTAssertNil(result.markdown)
@@ -178,7 +188,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let limits = MeetingNotesLimits(transcriptBytes: 180, mergeBytes: 300)
         let transcript = (1...6).map { "**Speaker \($0) [00:00:0\($0)]:** " + String(repeating: "meeting detail ", count: 5) }.joined(separator: "\n\n")
         let result = await MeetingNotesGenerator(transport: transport, limits: limits)
-            .generate(markdownTranscript: transcript, provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: transcript, provider: .openAI, apiKey: "test")
 
         XCTAssertTrue(result.isComplete)
         XCTAssertEqual(result.totalParts, 6)
@@ -204,9 +214,9 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let transport = MeetingResponsesStub(outputs: [.text("## Summary\n- Speaker 1 agreed."), .httpError(503)])
         let transcript = (1...3).map { "**Speaker \($0) [00:00:01]:** " + String(repeating: "detail ", count: 12) }.joined(separator: "\n\n")
         let result = await MeetingNotesGenerator(transport: transport, limits: .init(transcriptBytes: 150, mergeBytes: 300))
-            .generate(markdownTranscript: transcript, provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: transcript, provider: .openAI, apiKey: "test")
 
-        XCTAssertEqual(result.failure, .unavailable)
+        XCTAssertEqual(result.failure, .openAIHTTP(503))
         XCTAssertFalse(result.isComplete)
         XCTAssertEqual(result.completedParts, 1)
         XCTAssertEqual(result.totalParts, 3)
@@ -230,7 +240,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let transport = MeetingResponsesStub(outputs: [])
         let limits = MeetingNotesLimits(transcriptBytes: 100, mergeBytes: 200, maximumParts: 2)
         let result = await MeetingNotesGenerator(transport: transport, limits: limits)
-            .generate(markdownTranscript: String(repeating: "word ", count: 100), provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: String(repeating: "word ", count: 100), provider: .openAI, apiKey: "test")
 
         XCTAssertEqual(result.failure, .transcriptTooLarge)
         XCTAssertNil(result.markdown)
@@ -243,7 +253,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let limits = MeetingNotesLimits(transcriptBytes: 100, mergeBytes: 200, maximumRequests: 2)
         let transcript = (1...3).map { "**Speaker \($0):** " + String(repeating: "detail ", count: 9) }.joined(separator: "\n\n")
         let result = await MeetingNotesGenerator(transport: transport, limits: limits)
-            .generate(markdownTranscript: transcript, provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: transcript, provider: .openAI, apiKey: "test")
 
         XCTAssertEqual(result.failure, .requestLimit)
         XCTAssertFalse(result.isComplete)
@@ -257,7 +267,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let transport = MeetingResponsesStub(outputs: [.text("Speaker 1: first decision."), .text("Speaker 2: second decision."), .incomplete("unfinished merge")])
         let transcript = (1...2).map { "**Speaker \($0):** " + String(repeating: "detail ", count: 9) }.joined(separator: "\n\n")
         let result = await MeetingNotesGenerator(transport: transport, limits: .init(transcriptBytes: 100, mergeBytes: 300))
-            .generate(markdownTranscript: transcript, provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: transcript, provider: .openAI, apiKey: "test")
 
         XCTAssertEqual(result.failure, .incompleteResponse)
         XCTAssertEqual(result.completedParts, 2)
@@ -273,7 +283,7 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let transport = MeetingResponsesStub(outputs: [.text(note), .text("Speaker 1: other decision.")])
         let transcript = (1...2).map { "**Speaker \($0):** " + String(repeating: "detail ", count: 9) }.joined(separator: "\n\n")
         let result = await MeetingNotesGenerator(transport: transport, limits: .init(transcriptBytes: 100, mergeBytes: 200))
-            .generate(markdownTranscript: transcript, provider: .gpt5Nano, apiKey: "test")
+            .generate(markdownTranscript: transcript, provider: .openAI, apiKey: "test")
 
         XCTAssertEqual(result.failure, .reductionLimit)
         XCTAssertFalse(result.isComplete)

@@ -38,9 +38,9 @@ final class MeetingLiveAPITests: XCTestCase {
         }
     }
 
-    func testGPT5NanoSummarizesSyntheticSpeakerTranscript() async throws {
+    func testOpenAISummarizesSyntheticSpeakerTranscript() async throws {
         guard ProcessInfo.processInfo.environment["VOCARET_LIVE_MEETING_API_TEST"] == "1" else {
-            throw XCTSkip("Opt-in GPT-5 nano test using synthetic text only.")
+            throw XCTSkip("Opt-in GPT-6 Luna test using synthetic text only.")
         }
         let key = try await AsyncAPIKeyAccess.shared.load(.openAI)
         let apiKey = try XCTUnwrap(key)
@@ -50,12 +50,12 @@ final class MeetingLiveAPITests: XCTestCase {
         **Call · Speaker 2 [00:00:04]:** That is too much. I propose 30 dollars instead.
 
         **Call · Speaker 1 [00:00:08]:** Agreed. The final approved budget is 30 dollars. I will send the report on Friday.
-        """, provider: .gpt5Nano, apiKey: apiKey)
+        """, provider: .openAI, apiKey: apiKey)
         XCTAssertTrue(result.isComplete, result.failure?.localizedDescription ?? "Missing notes")
         let text = try XCTUnwrap(result.markdown)
         XCTAssertTrue(text.contains("30"))
         XCTAssertTrue(text.localizedCaseInsensitiveContains("Friday"))
         XCTAssertTrue(text.contains("Speaker 1"))
-        print("[meeting-live-api] GPT-5 nano completed synthetic speaker-attributed notes")
+        print("[meeting-live-api] GPT-6 Luna completed synthetic speaker-attributed notes")
     }
 }

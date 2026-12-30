@@ -129,7 +129,7 @@ public final class MeetingController {
 
         Vocaret saves the transcript on this Mac and deletes raw audio after successful \
         transcription unless you keep it. With Soniox selected, both audio tracks are \
-        streamed to Soniox for speaker recognition. GPT-5 nano meeting notes send the \
+        streamed to Soniox for speaker recognition. GPT-6 Luna meeting notes send the \
         transcript text to OpenAI when that model is selected.
         """
         alert.alertStyle = .warning
@@ -379,11 +379,11 @@ public final class MeetingController {
             var structuringFailed = false
             var structuringFailureDescription: String?
             if options.notesEnabled {
-                let status = L(options.notesProvider == .gpt5Nano
-                    ? "Structuring notes with GPT-5 nano…" : "Structuring notes with local LLM…")
+                let status = L(options.notesProvider == .openAI
+                    ? "Structuring notes with GPT-6 Luna…" : "Structuring notes with local LLM…")
                 AppModel.shared.meetingStatus = status
                 HUD.shared.update(status)
-                let key = options.notesProvider == .gpt5Nano
+                let key = options.notesProvider == .openAI
                     ? try? await AsyncAPIKeyAccess.shared.load(.openAI) : nil
                 guard generation == owner, !Task.isCancelled else { return }
                 let notes = await MeetingNotesGenerator.shared.generate(
