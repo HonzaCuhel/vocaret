@@ -129,9 +129,8 @@ public final class SettingsStore: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.cleanDictation) }
     }
 
-    /// "local" (Qwen through llama.cpp) or "gpt-5-nano" (OpenAI Responses
-    /// API provider; retained legacy preference value). Dictation uses GPT-5.4 nano;
-    /// meeting notes keep GPT-5 nano. Cleanup stays off until enabled.
+    /// "gpt-5-nano" is the persisted OpenAI selection for existing installs.
+    /// The meeting request specifies the current model separately.
     public var dictationCleanupModel: String {
         get {
             let value = defaults.string(forKey: Key.dictationCleanupModel)?.lowercased()

@@ -12,12 +12,12 @@ final class MeetingProcessingOptionsTests: XCTestCase {
         settings.dictationCleanupModel = "gpt-5-nano"
         settings.asrEngine = "soniox"
         let options = MeetingProcessingOptions(settings: settings)
-        XCTAssertEqual(options.notesProvider, .gpt5Nano)
+        XCTAssertEqual(options.notesProvider, .openAI)
         XCTAssertFalse(options.shouldWarmLocalNotes)
         XCTAssertTrue(options.usesCloudSpeech)
         settings.dictationCleanupModel = "local"
         settings.asrEngine = "nemotron"
-        XCTAssertEqual(options.notesProvider, .gpt5Nano, "A meeting snapshots its selected provider")
+        XCTAssertEqual(options.notesProvider, .openAI, "A meeting snapshots its selected provider")
         XCTAssertEqual(options.speechEngine, "soniox")
     }
 

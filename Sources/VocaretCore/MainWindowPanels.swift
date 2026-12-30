@@ -349,10 +349,10 @@ struct SettingsView: View {
             if settings.cleanMeetings {
                 Picker(L("Meeting notes model"), selection: $settings.dictationCleanupModel) {
                     Text(L("Local Qwen3 4B")).tag("local")
-                    Text("OpenAI nano").tag("gpt-5-nano")
+                    Text("OpenAI GPT-6 Luna").tag("gpt-5-nano")
                 }
                 Text(settings.dictationCleanupModel == "gpt-5-nano"
-                     ? L("Meeting notes use GPT-5 nano. Dictation is delivered immediately without an AI editing request.")
+                     ? L("Meeting notes use GPT-6 Luna. Dictation is delivered immediately without an AI editing request.")
                      : L("Private local formatting. Requires the optional 2.4 GB model."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -380,7 +380,7 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    LabeledContent(L("Meeting API price"), value: "$0.05 / 1M input · $0.40 / 1M output tokens")
+                    LabeledContent(L("Meeting API price"), value: "$0.10 / 1M input · $0.50 / 1M output tokens")
                         .font(.caption)
                     HStack {
                         Text(L("The key stays in protected storage. If OpenAI is unavailable, dictation keeps the original text and meeting notes keep the raw transcript. Vocaret does not switch to a local model."))

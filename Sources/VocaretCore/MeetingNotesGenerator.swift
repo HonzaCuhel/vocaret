@@ -1,14 +1,15 @@
 import Foundation
 
-enum MeetingNotesProvider: String, Sendable {
+enum MeetingNotesProvider: Sendable {
     case local
-    case gpt5Nano = "gpt-5-nano"
+    case openAI
 }
 
 enum MeetingNotesFailure: Error, Equatable, Sendable, LocalizedError {
     case emptyTranscript
     case missingAPIKey
     case unavailable
+    case openAIHTTP(Int)
     case incompleteResponse
     case transcriptTooLarge
     case requestLimit
@@ -19,8 +20,9 @@ enum MeetingNotesFailure: Error, Equatable, Sendable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptyTranscript: "The meeting transcript is empty."
-        case .missingAPIKey: "GPT-5 nano is selected, but the OpenAI API key is missing."
+        case .missingAPIKey: "GPT-6 Luna is selected, but the OpenAI API key is missing."
         case .unavailable: "The selected meeting-notes model is unavailable."
+        case .openAIHTTP(let status): "OpenAI could not generate meeting notes (HTTP \(status))."
         case .incompleteResponse: "The selected model did not finish the meeting notes."
         case .transcriptTooLarge: "The transcript exceeds the meeting-notes processing limit."
         case .requestLimit: "Meeting notes reached the maximum number of model requests."
@@ -99,7 +101,7 @@ struct MeetingNotesGenerator: Sendable {
         do {
             guard !transcript.isEmpty else { throw MeetingNotesFailure.emptyTranscript }
             let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if provider == .gpt5Nano, key.isEmpty { throw MeetingNotesFailure.missingAPIKey }
+            if provider == .openAI, key.isEmpty { throw MeetingNotesFailure.missingAPIKey }
             guard limits.transcriptBytes > 0, limits.mergeBytes > 0,
                   limits.maximumParts > 0, limits.maximumRequests > 0,
                   limits.requestTimeout.isFinite, limits.requestTimeout > 0,
@@ -299,13 +301,15 @@ struct MeetingNotesGenerator: Sendable {
             output = try await Self.withDeadline(timeout) {
                 try await localCompletion(system, input, maxTokens, timeout)
             }
-        case .gpt5Nano:
+        case .openAI:
             let request = try makeRequest(
                 system: system, input: input, apiKey: apiKey, maxTokens: maxTokens, timeout: timeout
             )
             output = try await Self.withDeadline(timeout) {
                 let (data, response) = try await transport.data(for: request)
-                guard (200..<300).contains(response.statusCode) else { throw MeetingNotesFailure.unavailable }
+                guard (200..<300).contains(response.statusCode) else {
+                    throw MeetingNotesFailure.openAIHTTP(response.statusCode)
+                }
                 return try OpenAIDictationCleaner.outputText(from: data)
             }
         }
@@ -343,7 +347,7 @@ struct MeetingNotesGenerator: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONEncoder().encode(RequestBody(
-            model: MeetingNotesProvider.gpt5Nano.rawValue,
+            model: "gpt-6-luna",
             instructions: system, input: input,
             reasoning: .init(effort: "low"), maxOutputTokens: maxTokens, store: false
         ))

@@ -9,7 +9,7 @@ struct MeetingProcessingOptions: Sendable {
     init(settings: SettingsStore) {
         speechEngine = settings.asrEngine
         notesEnabled = settings.cleanMeetings
-        notesProvider = settings.dictationCleanupModel == "gpt-5-nano" ? .gpt5Nano : .local
+        notesProvider = settings.dictationCleanupModel == "gpt-5-nano" ? .openAI : .local
     }
 
     var usesCloudSpeech: Bool { speechEngine == "soniox" }
